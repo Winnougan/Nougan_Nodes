@@ -7,9 +7,17 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-11-18a";
+const BUILD = "2026-12-03a";
 const NODE_ID = "NouganUltimateModelLoader";
 const CONVERTED = "converted-widget"; // core widgetInputs marker — conversions serialize/restore like core's own
+
+// Below the natural width, scale the complete control surface instead of narrowing
+// individual rows. At 75% the node stops shrinking, so labels and values never get
+// clipped by an arbitrarily small resize. Height follows the scaled content.
+const NATURAL_PANEL_WIDTH = 320;
+const MIN_PANEL_SCALE = 0.75;
+const MIN_NODE_WIDTH = Math.round(NATURAL_PANEL_WIDTH * MIN_PANEL_SCALE);
+const COLLAPSED_PROPERTY = "nguml_collapsed";
 
 // section key -> heading widget + member widgets, in default order
 const SECTIONS = [
@@ -45,9 +53,10 @@ const PANEL_WIDGET = "nguml_panel";
 const ALWAYS_SHOW_OBJECT_INPUTS = true;
 
 const CSS = `
+.nguml-panel{width:100%;box-sizing:border-box;overflow:visible;pointer-events:auto;}
 .nguml-inner{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;
-  padding:4px 2px 6px;font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;overflow:visible;
-  pointer-events:auto;}
+  padding:4px 8px 6px;font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;overflow:visible;
+  pointer-events:auto;transform-origin:top left;}
 /* core's dom-widget wrapper assigns a fixed pixel height; never let flexbox squash the
    sections to fit it — height is always derived from content (scrollHeight) */
 .nguml-inner>*{flex-shrink:0;}
@@ -440,25 +449,52 @@ function convertWidgetToInput(node, widget) {
     node.setDirtyCanvas(true, true);
 }
 
-// node height = title + slots + panel height — always, automatically
+// Scale the whole control surface around its top-left corner. Keeping the layout
+// at its natural width while small preserves the same text fit at every scale.
+function scalePanel(node, panel, inner) {
+    const w = Math.max(MIN_NODE_WIDTH, node.size[0]);
+    const scale = Math.max(MIN_PANEL_SCALE, Math.min(1, w / NATURAL_PANEL_WIDTH));
+    // LiteGraph can inset a DOM widget from the node edges. Measure the real
+    // content box; using node.size[0] here would push the scaled panel rightward.
+    const measuredWidth = panel.clientWidth;
+    if (measuredWidth > 0) panel._ngumlContentWidth = measuredWidth;
+    const contentWidth = measuredWidth || panel._ngumlContentWidth || Math.max(1, w - 20);
+    inner.style.width = `${contentWidth / scale}px`;
+    inner.style.transform = `scale(${scale})`;
+    return scale;
+}
+
+// Node height = title + slots + SCALED panel height. The guard prevents the
+// setSize -> onResize -> syncHeight path from recursing during a manual resize.
 function syncHeight(node) {
     const st = node._nguml;
-    if (!st || !node.graph) return;
-    const w = Math.max(280, node.size[0]);
-    const h = node.computeSize()[1];
-    if (Math.abs(node.size[1] - h) > 1 || node.size[0] !== w) {
-        node.setSize([w, h]);
+    if (!st || !node.graph || st.syncing) return;
+    st.syncing = true;
+    try {
+        const w = Math.max(MIN_NODE_WIDTH, node.size[0]);
+        scalePanel(node, st.panel, st.inner);
+        const h = node.computeSize()[1];
+        if (Math.abs(node.size[1] - h) > 1 || node.size[0] !== w) {
+            node.setSize([w, h]);
+        }
+        node.setDirtyCanvas(true, true);
+    } finally {
+        st.syncing = false;
     }
-    node.setDirtyCanvas(true, true);
 }
 
 // ── main build ────────────────────────────────────────────────────────────────
 function buildDom(node) {
     teardownDom(node);
     injectCss();
+    // The outer element stays under the frontend's control; only this inner child
+    // is scaled, so our transform cannot fight the frontend's positioning transform.
+    const panel = document.createElement("div");
+    panel.className = "nguml-panel";
+    guardPanel(panel);
     const inner = document.createElement("div");
     inner.className = "nguml-inner";
-    guardPanel(inner);
+    panel.appendChild(inner);
     // one-time probe: if this never logs on click, events aren't reaching the panel at all
     inner.addEventListener("pointerdown", () => console.debug("[Nougan.UML] panel pointer ok"), { once: true });
 
@@ -510,6 +546,9 @@ function buildDom(node) {
         head.appendChild(chev);
         const body = document.createElement("div");
         body.className = "nguml-sec-body";
+        const initiallyCollapsed = !!node.properties?.[COLLAPSED_PROPERTY]?.[key];
+        body.classList.toggle("nguml-collapsed", initiallyCollapsed);
+        chev.textContent = initiallyCollapsed ? "▸" : "▾";
         for (const wn of spec.widgets) {
             const w = wByName(node, wn);
             if (!w) continue;
@@ -518,6 +557,12 @@ function buildDom(node) {
         chev.onclick = () => {
             const collapsed = body.classList.toggle("nguml-collapsed");
             chev.textContent = collapsed ? "▸" : "▾";
+            // Node properties survive rebuilds, resizes and workflow serialization.
+            node.properties ||= {};
+            node.properties[COLLAPSED_PROPERTY] = {
+                ...(node.properties[COLLAPSED_PROPERTY] || {}),
+                [key]: collapsed,
+            };
             syncHeight(node);
         };
         // drag to reorder
@@ -560,20 +605,24 @@ function buildDom(node) {
 
     // register as a real DOM widget — the frontend positions/zooms/clips it and
     // the node's height falls out of computeSize(), so no gap is possible.
-    const dw = node.addDOMWidget(PANEL_WIDGET, "nguml-panel", inner, { hideOnZoom: false });
+    const dw = node.addDOMWidget(PANEL_WIDGET, "nguml-panel", panel, { hideOnZoom: false });
     dw.serializeValue = () => undefined; // nothing to save; data lives in the hidden widgets
     // core hides off-graph widgets with display:none, which zeroes scrollHeight —
-    // cache the last real content height so the node can't collapse while hidden.
+    // cache the last real UNSCALED content height so the node can't collapse while hidden.
     let lastH = 0;
     dw.computeSize = () => {
+        const scale = scalePanel(node, panel, inner);
         const sh = inner.scrollHeight;
         if (sh > 4) lastH = sh;
-        return [Math.max(280, node.size[0]), Math.max(60, (lastH || sh) + 10)];
+        const h = Math.max(60, (lastH || sh || 50) * scale + 10);
+        panel.style.height = `${h}px`;
+        return [Math.max(MIN_NODE_WIDTH, node.size[0]), h];
     };
     const ro = new ResizeObserver(() => { if (inner.scrollHeight > 4) syncHeight(node); });
+    ro.observe(panel);
     ro.observe(inner);
     node._nguml = {
-        inner, status, dw, ro,
+        panel, inner, status, dw, ro, syncing: false,
         stopStrip: () => { stripDead = true; stripStop?.(); },
     };
     syncHeight(node);
@@ -592,7 +641,7 @@ function teardownDom(node) {
         const i = node.widgets.indexOf(st.dw);
         if (i >= 0) node.widgets.splice(i, 1);
     }
-    st.inner.remove();
+    (st.panel || st.inner).remove();
     node._nguml = null;
 }
 
@@ -635,11 +684,14 @@ app.registerExtension({
             onRemoved?.apply(this, arguments);
         };
 
-        // user-resizable width (clamped so controls never clip); height follows content
+        // User-resizable down to the 75% scale floor. Recompute immediately rather
+        // than waiting for ResizeObserver: below natural width the inner layout stays
+        // 320px wide, so only its transform changes and no observer callback fires.
         const onResize = nodeType.prototype.onResize;
         nodeType.prototype.onResize = function (size) {
-            if (size[0] < 280) size[0] = 280;
+            if (size[0] < MIN_NODE_WIDTH) size[0] = MIN_NODE_WIDTH;
             onResize?.apply(this, [size]);
+            if (this._nguml && !this._nguml.syncing) syncHeight(this);
         };
 
         // cheap per-frame sync: wire/un-wire + external-override state, plus values

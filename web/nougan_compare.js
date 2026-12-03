@@ -295,11 +295,12 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   return o;
 }
 
-// Contain-fit sample: sc is the drawn size as a fraction of the reference frame, black outside it
-fn fetch(t: texture_2d<f32>, uv: vec2f, sc: vec2f) -> vec3f {
+// Contain-fit sample: sc is the drawn size as a fraction of the reference frame, opaque black outside it.
+// Textures are uploaded premultiplied, so rgb is already the pixel composited over black and a is its opacity
+fn fetch(t: texture_2d<f32>, uv: vec2f, sc: vec2f) -> vec4f {
   let s = (uv - vec2f(0.5)) / sc + vec2f(0.5);
-  if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0) { return vec3f(0.0); }
-  return textureSampleLevel(t, samp, s, 0.0).rgb;
+  if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  return textureSampleLevel(t, samp, s, 0.0);
 }
 
 // Inferno colormap, polynomial fit
@@ -315,7 +316,10 @@ fn inferno(t: f32) -> vec3f {
 }
 
 @fragment fn fs(o: VO) -> @location(0) vec4f {
-  let d = abs(fetch(texA, o.uv, p.scaleA) - fetch(texB, o.uv, p.scaleB));
+  let a = fetch(texA, o.uv, p.scaleA);
+  let b = fetch(texB, o.uv, p.scaleB);
+  // The alpha term makes transparent vs. opaque black show up, which rgb over black alone would hide
+  let d = max(abs(a.rgb - b.rgb), vec3f(abs(a.a - b.a)));
   // gray matches the 2D fallback (luma, then boost); heat uses the biggest channel so color-only changes show
   let gray = clamp(dot(d, vec3f(0.2126, 0.7152, 0.0722)) * p.boost, 0.0, 1.0);
   let peak = clamp(max(d.r, max(d.g, d.b)) * p.boost, 0.0, 1.0);
@@ -372,7 +376,7 @@ function createDiffGpu(canvas, g) {
     // Crops to the content size, which leaves out the edge padding of odd-sized videos
     upload(items) {
       items.forEach((m, i) => {
-        device.queue.copyExternalImageToTexture({ source: m.el }, { texture: ensure(i, m.w, m.h) }, [m.w, m.h]);
+        device.queue.copyExternalImageToTexture({ source: m.el }, { texture: ensure(i, m.w, m.h), premultipliedAlpha: true }, [m.w, m.h]);
       });
     },
     draw(scaleA, scaleB, boost, heat) {
