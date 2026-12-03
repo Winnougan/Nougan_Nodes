@@ -49,11 +49,21 @@ def _fingerprint(src, fps):
     return tuple(src.shape), src.dtype, src.data_ptr(), fps, float(src[:, ::max(1, H // 16), ::max(1, W // 16)].float().sum())
 
 
-def _to_uint8(images):
-    # Same 255-scale truncation as core's SaveImage, so previews match saved files
-    if images.shape[-1] == 1:
+def _to_uint8(images, keep_alpha=False):
+    # Same 255-scale truncation as core's SaveImage, so previews match saved files.
+    # RGBA images (4 channels, e.g. from background removal or Join Image with Alpha) keep their alpha
+    # when keep_alpha is set (PNG); otherwise they are flattened over black, which is what the diff
+    # modes compare against and what H.264 can carry.
+    c = images.shape[-1]
+    if c == 2:  # gray + alpha
+        images = torch.cat([images[..., :1].repeat(1, 1, 1, 3), images[..., 1:2]], dim=-1)
+    elif c == 1:
         images = images.repeat(1, 1, 1, 3)
-    return images[..., :3].mul(255).clamp(0, 255).to(torch.uint8).cpu().numpy()
+    if images.shape[-1] >= 4:
+        images = images[..., :4] if keep_alpha else images[..., :3] * images[..., 3:4]
+    else:
+        images = images[..., :3]
+    return images.mul(255).clamp(0, 255).to(torch.uint8).cpu().numpy()
 
 
 def _batch_frames(images, chunk=16):
@@ -115,7 +125,7 @@ def _save(src, kind, path, fps, progress):
         elif B > 1:
             _save_mp4(_batch_frames(src), W, H, path, fps, progress)
         else:
-            Image.fromarray(_to_uint8(src[:1])[0]).save(path, compress_level=1)
+            Image.fromarray(_to_uint8(src[:1], keep_alpha=True)[0]).save(path, compress_level=1)
         return W, H, B
 
 
