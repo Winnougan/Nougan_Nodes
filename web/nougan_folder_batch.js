@@ -5,9 +5,9 @@
 //   Python  : each time the loader runs it reports { batch_info:[idx,total],
 //             auto_run:[0|1], next_index:[n|-1], preview:[{...}] }.
 //             `next_index` is only >= 0 when auto_run_folder is ON.
-//   This file: when it sees next_index >= 0 it sets the index widget and queues
-//             the next prompt, so one Run walks the whole folder. It tracks every
-//             prompt by id for progress, ETA and a clean Stop.
+//   This file: records next_index when the loader reports, then waits for the
+//             whole prompt to finish before queueing that next index. Only one
+//             prompt is in flight at a time, so one Run walks the whole folder.
 //
 // IMPORTANT: keep this file directly inside web/ (not a sub-folder) so the
 // relative imports below resolve.
@@ -354,6 +354,7 @@ class FolderBatchCard {
     this.run = {
       state: "running", startIndex, total: total || this.total || 0, adopted, auto,
       ids: new Map(), pending: new Set(), reported: new Set(), finished: new Set(),
+      nextById: new Map(),
       startedAt: new Map(), queuedIdx: new Set([startIndex]),
       awaitingFirst: !adopted, chainEnded: false, stopping: false,
       queueing: 0, queueStatusVersion: 0,
@@ -444,12 +445,14 @@ class FolderBatchCard {
     if (pid) {
       run.ids.set(pid, idx);
       run.reported.add(pid);
+      run.nextById.set(pid, next);
       if (!run.startedAt.has(pid)) run.startedAt.set(pid, performance.now());
     }
     this.status[idx] = S.RUNNING;
     this.setStatus(`Processing ${this.q("name").textContent}`, "");
-    if (next >= 0 && !run.stopping) this.queueAhead(run, next);
-    else if (next < 0) run.chainEnded = true;
+    // Do not queue from inside the loader callback. The rest of this prompt is
+    // still running; onPromptEnd() continues the chain after execution_success.
+    if (next < 0) run.chainEnded = true;
   }
 
   async queueAhead(run, next) {
@@ -524,9 +527,14 @@ class FolderBatchCard {
       const d = (performance.now() - t) / 1000;
       run.durEma = run.durEma ? run.durEma * 0.7 + d * 0.3 : d;
     }
-    // a prompt that finished without our loader reporting = loader was cached (single mode)
+    // A prompt that finished without our loader reporting was cached (single
+    // mode). In folder mode the next index comes only from the loader's report.
     if (!run.reported.has(pid)) run.chainEnded = true;
+    const next = run.nextById.get(pid) ?? -1;
     this.maybeFinish();
+    if (run.state === "running" && run.auto && next >= 0 && !run.stopping) {
+      this.queueAhead(run, next);
+    }
     this.render();
   }
 
