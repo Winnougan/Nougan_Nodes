@@ -5,9 +5,9 @@
 //   Python  : each time the loader runs it reports { batch_info:[idx,total],
 //             auto_run:[0|1], next_index:[n|-1], preview:[{...}] }.
 //             `next_index` is only >= 0 when auto_run_folder is ON.
-//   This file: when it sees next_index >= 0 it sets the index widget and queues
-//             the next prompt, so one Run walks the whole folder. It tracks every
-//             prompt by id for progress, ETA and a clean Stop.
+//   This file: records next_index when the loader reports, then waits for the
+//             whole prompt to finish before queueing that next index. Only one
+//             prompt is in flight at a time, so one Run walks the whole folder.
 //
 // IMPORTANT: keep this file directly inside web/ (not a sub-folder) so the
 // relative imports below resolve.
@@ -354,10 +354,9 @@ class FolderBatchCard {
     this.run = {
       state: "running", startIndex, total: total || this.total || 0, adopted, auto,
       ids: new Map(), pending: new Set(), reported: new Set(), finished: new Set(),
+      nextById: new Map(),
       startedAt: new Map(), queuedIdx: new Set([startIndex]),
       awaitingFirst: !adopted, chainEnded: false, stopping: false,
-      queueing: 0, queueStatusVersion: 0,
-      expect: new Map(),   // prompt_id -> index we asked that prompt to load
       t0: performance.now(), tEnd: 0, durEma: 0, done: 0, errors: 0, sub: 0,
     };
     this.root.dataset.state = "running";
@@ -403,8 +402,8 @@ class FolderBatchCard {
     }, 20000);
   }
 
-  // Called when our loader reports back from Python.
-  onExecuted(msg) {
+  // Called from ComfyUI's "executed" event, which supplies the owning prompt ID.
+  onExecuted(msg, promptId = null) {
     const info = msg?.batch_info;
     if (!info) return;
     const [idx, total] = info;
@@ -417,76 +416,69 @@ class FolderBatchCard {
     this.ensureStatus(total);
     this.setCurrent(idx, total, name, prev);
 
+    let run = this.run;
+    let pid = promptId || lastStartedId;
+    // Some frontend versions omit an execution_start for a chained prompt. If
+    // the cached global ID is stale, the single queued/running prompt is safer.
+    if (run && (!pid || run.finished.has(pid))) {
+      if (run.pending.size === 1) {
+        pid = [...run.pending][0];
+      } else {
+        const active = [...run.ids.keys()].filter((id) => !run.finished.has(id));
+        if (active.length === 1) pid = active[0];
+      }
+    }
+
     if (!auto) {
       if (!this.running) this.setStatus(`Loaded ${name ?? "file"}  (single mode)`, "");
       // a manual single-mode run still resolves through execution_success
-      if (this.running) this.noteLoader(idx, total, false, -1);
+      if (this.running) this.noteLoader(idx, total, false, -1, pid);
       this.render();
       return;
     }
 
-    let run = this.run;
-    const dead = lastStartedId && this.deadIds.has(lastStartedId);
+    const dead = pid && this.deadIds.has(pid);
     if (dead) return; // late loader from a prompt we already stopped
     if (!run || run.state !== "running") {
       run = this.newRun({ startIndex: idx, total, adopted: true, auto: true });
     }
     run.auto = true;
-    this.noteLoader(idx, total, true, next);
+    this.noteLoader(idx, total, true, next, pid);
     this.render();
   }
 
-  noteLoader(idx, total, auto, next) {
+  noteLoader(idx, total, auto, next, promptId = null) {
     const run = this.run;
     if (!run) return;
     run.total = total;
     run.auto = auto;
-    const pid = lastStartedId;
-    // the same prompt can report twice (re-sent UI output); only act on the first
-    if (pid && run.reported.has(pid)) return;
-    const want = pid ? run.expect.get(pid) : undefined;
-    if (want !== undefined && want !== idx) {
-      console.warn(`[nougan batch] prompt ${pid} was queued for item ${want + 1} but the loader loaded item ${idx + 1}. ` +
-        "The index input did not take effect (is it linked to another node?).");
-    }
-    console.info(`[nougan batch] loader reported item ${idx + 1}/${total}, next=${next >= 0 ? next + 1 : "end"}, prompt=${pid}`);
+    const pid = promptId || lastStartedId;
     if (pid) {
+      run.pending.delete(pid);
+      run.runningId = pid;
+      run.awaitingFirst = false;
       run.ids.set(pid, idx);
       run.reported.add(pid);
+      run.nextById.set(pid, next);
       if (!run.startedAt.has(pid)) run.startedAt.set(pid, performance.now());
     }
     this.status[idx] = S.RUNNING;
     this.setStatus(`Processing ${this.q("name").textContent}`, "");
-    if (next >= 0 && !run.stopping) this.queueAhead(run, next);
-    else if (next < 0) run.chainEnded = true;
+    // Do not queue from inside the loader callback. The rest of this prompt is
+    // still running; onPromptEnd() continues the chain after execution_success.
+    if (next < 0) run.chainEnded = true;
   }
 
   async queueAhead(run, next) {
-    if (run.stopping || run.state !== "running") return;
-    if (run.queuedIdx.has(next)) {
-      console.warn(`[nougan batch] item ${next + 1} was already queued in this run, not queueing it again. Chain ends here.`);
-      this.setStatus(`Chain stopped: item ${next + 1} was already queued (repeated index from loader).`, "warn");
-      return;
-    }
+    if (run.queuedIdx.has(next) || run.stopping || run.state !== "running") return;
     run.queuedIdx.add(next);
-    run.queueing++;
     this.setIndexWidget(next);
     try {
       const p = await app.graphToPrompt();
       // The run may have been stopped while the async prompt was being built.
       if (this.run !== run || run.state !== "running" || run.stopping) return;
-      // Don't trust the widget round-trip: write the index straight into the
-      // prompt being submitted (covers linked/converted index inputs and
-      // frontends where w.value doesn't reach graphToPrompt()).
-      const entry = p?.output?.[String(this.node.id)];
-      if (entry?.inputs && entry.class_type === this.node.type) {
-        entry.inputs.index = next;
-      } else {
-        console.warn(`[nougan batch] node ${this.node.id} not found in prompt output; relying on the widget value for index ${next}.`);
-      }
       const res = await api.queuePrompt(0, p);
       if (res?.prompt_id) {
-        run.expect.set(res.prompt_id, next);
         if (run.stopping) {
           // Stop was pressed while this was being queued: cancel it right away
           this.deadIds.add(res.prompt_id);
@@ -499,15 +491,12 @@ class FolderBatchCard {
         }
       }
     } catch (e) {
-      console.warn(`[nougan batch] queueing item ${next + 1} failed, falling back to app.queuePrompt:`, e);
       if (this.run !== run || run.state !== "running" || run.stopping) return;
       try {
         await app.queuePrompt(0, 1); // fallback shows ComfyUI's own error dialog if invalid
       } catch (e2) {
         this.finish("error", `Could not queue item ${next + 1}: ${e2?.message || e2}`);
       }
-    } finally {
-      run.queueing = Math.max(0, run.queueing - 1);
     }
   }
 
@@ -519,15 +508,14 @@ class FolderBatchCard {
       return;
     }
     if (!run || run.state !== "running") return;
-    run.queueStatusVersion++; // a newly started prompt invalidates older empty-queue checks
     if (run.pending.has(pid)) run.pending.delete(pid);
-    if (run.awaitingFirst && !run.ids.size) {
+    if (run.awaitingFirst && !run.ids.size && pid) {
       run.ids.set(pid, run.startIndex);
       run.awaitingFirst = false;
     }
-    run.runningId = pid;
+    if (pid) run.runningId = pid;
     run.sub = 0;
-    if (!run.startedAt.has(pid)) run.startedAt.set(pid, performance.now());
+    if (pid && !run.startedAt.has(pid)) run.startedAt.set(pid, performance.now());
   }
 
   onProgress(pid, value, max) {
@@ -538,7 +526,16 @@ class FolderBatchCard {
 
   onPromptEnd(pid) {
     const run = this.run;
-    if (!run || run.state !== "running" || !run.ids.has(pid) || run.finished.has(pid)) return;
+    if (!run || run.state !== "running") return;
+    if (pid && run.ids.has(pid)) {
+      if (run.finished.has(pid)) return; // duplicate success/executing event
+    } else {
+      // With sequential chaining there is only one reported, unfinished prompt.
+      // This also handles frontend events that omit prompt_id.
+      const active = [...run.reported].filter((id) => run.ids.has(id) && !run.finished.has(id));
+      if (active.length === 1) pid = active[0];
+    }
+    if (!pid || !run.ids.has(pid) || run.finished.has(pid)) return;
     run.finished.add(pid);
     const idx = run.ids.get(pid);
     this.status[idx] = S.DONE;
@@ -549,9 +546,14 @@ class FolderBatchCard {
       const d = (performance.now() - t) / 1000;
       run.durEma = run.durEma ? run.durEma * 0.7 + d * 0.3 : d;
     }
-    // a prompt that finished without our loader reporting = loader was cached (single mode)
+    // A prompt that finished without our loader reporting was cached (single
+    // mode). In folder mode the next index comes only from the loader's report.
     if (!run.reported.has(pid)) run.chainEnded = true;
+    const next = run.nextById.get(pid) ?? -1;
     this.maybeFinish();
+    if (run.state === "running" && run.auto && next >= 0 && !run.stopping) {
+      this.queueAhead(run, next);
+    }
     this.render();
   }
 
@@ -572,32 +574,10 @@ class FolderBatchCard {
   }
 
   onQueueStatus(remaining) {
-    // A zero can arrive in the gap between two chained prompts. Never treat that
-    // event alone as proof that the run ended: graphToPrompt()/queuePrompt() may
-    // still be in flight, and an older zero may arrive after the next prompt starts.
-    const run = this.run;
-    if (!run || run.state !== "running") return;
-    const version = ++run.queueStatusVersion;
-    if (remaining !== 0) return;
-
-    setTimeout(async () => {
-      if (this.run !== run || run.state !== "running" ||
-          version !== run.queueStatusVersion || run.queueing > 0) return;
-
-      let busy = 0;
-      try {
-        const response = await api.fetchApi("/queue");
-        const q = await response.json();
-        busy = (q.queue_running?.length || 0) + (q.queue_pending?.length || 0);
-      } catch (e) {
-        return; // a failed status lookup must not stop a healthy folder run
-      }
-
-      if (this.run !== run || run.state !== "running" ||
-          version !== run.queueStatusVersion || run.queueing > 0 || busy > 0) return;
-      if (run.chainEnded && run.done >= run.ids.size && run.ids.size) this.finish("done");
-      else if (!run.awaitingFirst || run.ids.size) this.finish("stopped", "Queue emptied before the folder finished");
-    }, 1500);
+    // Queue status is informational only. Zero is normal between sequential
+    // prompts and must never cancel a folder run. The Python next_index report
+    // and onPromptEnd() own completion; Stop/interrupt own cancellation.
+    if (remaining === 0) this.maybeFinish();
   }
 
   maybeFinish() {
@@ -822,12 +802,21 @@ function installApiListeners() {
 
   api.addEventListener("execution_start", (e) => {
     const pid = e.detail?.prompt_id;
-    lastStartedId = pid ?? null;
+    if (pid) lastStartedId = pid;
     each((c) => c.onExecutionStart(pid));
   });
   api.addEventListener("progress", (e) => {
     const d = e.detail || {};
     each((c) => c.onProgress(d.prompt_id, d.value, d.max));
+  });
+  // Use the executed event's prompt_id directly. Node.onExecuted receives only
+  // the output payload, which previously forced us to guess from lastStartedId.
+  api.addEventListener("executed", (e) => {
+    const d = e.detail || {};
+    if (!d.output?.batch_info) return;
+    const node = app.graph.getNodeById(Number(d.node));
+    const ctl = node?.__nfb || [...controllers].find((c) => String(c.node.id) === String(d.node));
+    ctl?.onExecuted(d.output, d.prompt_id ?? null);
   });
   // newer ComfyUI sends execution_success; older sends executing{node:null}. onPromptEnd is idempotent.
   api.addEventListener("execution_success", (e) => each((c) => c.onPromptEnd(e.detail?.prompt_id)));
@@ -835,7 +824,7 @@ function installApiListeners() {
     const d = e.detail;
     // legacy builds send the bare node id (or null) instead of an object
     const node = d && typeof d === "object" ? d.node : d;
-    const pid = d && typeof d === "object" ? d.prompt_id : lastStartedId;
+    const pid = d && typeof d === "object" ? d.prompt_id : null;
     if (node === null || node === undefined) each((c) => c.onPromptEnd(pid));
   });
   api.addEventListener("execution_error", (e) => each((c) => c.onPromptError(e.detail?.prompt_id, e.detail)));
@@ -868,13 +857,6 @@ app.registerExtension({
       ctl.hookWidgets();
       this.setSize([Math.max(this.size[0], 340), Math.max(this.size[1], this.computeSize()[1])]);
       setTimeout(() => ctl.scan(), 400);
-      return r;
-    };
-
-    const onExecuted = nodeType.prototype.onExecuted;
-    nodeType.prototype.onExecuted = function (message) {
-      const r = onExecuted?.apply(this, arguments);
-      this.__nfb?.onExecuted(message);
       return r;
     };
 
