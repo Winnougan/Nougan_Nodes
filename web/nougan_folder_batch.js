@@ -5,9 +5,9 @@
 //   Python  : each time the loader runs it reports { batch_info:[idx,total],
 //             auto_run:[0|1], next_index:[n|-1], preview:[{...}] }.
 //             `next_index` is only >= 0 when auto_run_folder is ON.
-//   This file: records next_index when the loader reports, then waits for the
-//             whole prompt to finish before queueing that next index. Only one
-//             prompt is in flight at a time, so one Run walks the whole folder.
+//   This file: when it sees next_index >= 0 it sets the index widget and queues
+//             the next prompt, so one Run walks the whole folder. It tracks every
+//             prompt by id for progress, ETA and a clean Stop.
 //
 // IMPORTANT: keep this file directly inside web/ (not a sub-folder) so the
 // relative imports below resolve.
@@ -354,10 +354,10 @@ class FolderBatchCard {
     this.run = {
       state: "running", startIndex, total: total || this.total || 0, adopted, auto,
       ids: new Map(), pending: new Set(), reported: new Set(), finished: new Set(),
-      nextById: new Map(),
       startedAt: new Map(), queuedIdx: new Set([startIndex]),
       awaitingFirst: !adopted, chainEnded: false, stopping: false,
       queueing: 0, queueStatusVersion: 0,
+      expect: new Map(),   // prompt_id -> index we asked that prompt to load
       t0: performance.now(), tEnd: 0, durEma: 0, done: 0, errors: 0, sub: 0,
     };
     this.root.dataset.state = "running";
@@ -442,21 +442,32 @@ class FolderBatchCard {
     run.total = total;
     run.auto = auto;
     const pid = lastStartedId;
+    // the same prompt can report twice (re-sent UI output); only act on the first
+    if (pid && run.reported.has(pid)) return;
+    const want = pid ? run.expect.get(pid) : undefined;
+    if (want !== undefined && want !== idx) {
+      console.warn(`[nougan batch] prompt ${pid} was queued for item ${want + 1} but the loader loaded item ${idx + 1}. ` +
+        "The index input did not take effect (is it linked to another node?).");
+    }
+    console.info(`[nougan batch] loader reported item ${idx + 1}/${total}, next=${next >= 0 ? next + 1 : "end"}, prompt=${pid}`);
     if (pid) {
       run.ids.set(pid, idx);
       run.reported.add(pid);
-      run.nextById.set(pid, next);
       if (!run.startedAt.has(pid)) run.startedAt.set(pid, performance.now());
     }
     this.status[idx] = S.RUNNING;
     this.setStatus(`Processing ${this.q("name").textContent}`, "");
-    // Do not queue from inside the loader callback. The rest of this prompt is
-    // still running; onPromptEnd() continues the chain after execution_success.
-    if (next < 0) run.chainEnded = true;
+    if (next >= 0 && !run.stopping) this.queueAhead(run, next);
+    else if (next < 0) run.chainEnded = true;
   }
 
   async queueAhead(run, next) {
-    if (run.queuedIdx.has(next) || run.stopping || run.state !== "running") return;
+    if (run.stopping || run.state !== "running") return;
+    if (run.queuedIdx.has(next)) {
+      console.warn(`[nougan batch] item ${next + 1} was already queued in this run, not queueing it again. Chain ends here.`);
+      this.setStatus(`Chain stopped: item ${next + 1} was already queued (repeated index from loader).`, "warn");
+      return;
+    }
     run.queuedIdx.add(next);
     run.queueing++;
     this.setIndexWidget(next);
@@ -464,8 +475,18 @@ class FolderBatchCard {
       const p = await app.graphToPrompt();
       // The run may have been stopped while the async prompt was being built.
       if (this.run !== run || run.state !== "running" || run.stopping) return;
+      // Don't trust the widget round-trip: write the index straight into the
+      // prompt being submitted (covers linked/converted index inputs and
+      // frontends where w.value doesn't reach graphToPrompt()).
+      const entry = p?.output?.[String(this.node.id)];
+      if (entry?.inputs && entry.class_type === this.node.type) {
+        entry.inputs.index = next;
+      } else {
+        console.warn(`[nougan batch] node ${this.node.id} not found in prompt output; relying on the widget value for index ${next}.`);
+      }
       const res = await api.queuePrompt(0, p);
       if (res?.prompt_id) {
+        run.expect.set(res.prompt_id, next);
         if (run.stopping) {
           // Stop was pressed while this was being queued: cancel it right away
           this.deadIds.add(res.prompt_id);
@@ -478,6 +499,7 @@ class FolderBatchCard {
         }
       }
     } catch (e) {
+      console.warn(`[nougan batch] queueing item ${next + 1} failed, falling back to app.queuePrompt:`, e);
       if (this.run !== run || run.state !== "running" || run.stopping) return;
       try {
         await app.queuePrompt(0, 1); // fallback shows ComfyUI's own error dialog if invalid
@@ -527,14 +549,9 @@ class FolderBatchCard {
       const d = (performance.now() - t) / 1000;
       run.durEma = run.durEma ? run.durEma * 0.7 + d * 0.3 : d;
     }
-    // A prompt that finished without our loader reporting was cached (single
-    // mode). In folder mode the next index comes only from the loader's report.
+    // a prompt that finished without our loader reporting = loader was cached (single mode)
     if (!run.reported.has(pid)) run.chainEnded = true;
-    const next = run.nextById.get(pid) ?? -1;
     this.maybeFinish();
-    if (run.state === "running" && run.auto && next >= 0 && !run.stopping) {
-      this.queueAhead(run, next);
-    }
     this.render();
   }
 
