@@ -1,8 +1,9 @@
 """nougan_lora_shrink.py — Nougan suite by Winnougan
 
-Two nodes:
-  NouganLoraExtract  model/clip diff -> LoRA (SVD), with block + module filters
-  NouganLoraShrink   shrink an existing LoRA: lower rank AND/OR drop whole blocks/modules
+Three nodes:
+  NouganLoraExtract       model/clip diff -> LoRA (SVD), with block + module filters
+  NouganLoraShrink        shrink an existing LoRA: lower rank AND/OR drop whole blocks/modules
+  NouganLoraShrinkBatch   run the shrink over EVERY LoRA in models/loras, one by one, never stopping on errors
 
 Adapted from KJNodes' LoraExtractKJ / LoraReduceRankKJ (kijai) and kohya-ss sd-scripts
 resize_lora.py (cloneofsimo / kohya-ss). Check those repos' LICENSE files and keep the
@@ -16,10 +17,13 @@ Changes vs the originals:
   * Shrink uses an exact factored SVD (thin QR + tiny SVD) for every layer, linear or conv.
   * Dynamic rank methods use one consistent meaning (see pick_rank).
   * Optional save straight into models/loras.
+  * Batch shrink with per-file error isolation.
 """
 import os
 import re
+import gc
 import logging
+import traceback
 
 import numpy as np
 import torch
@@ -37,6 +41,7 @@ CATEGORY = "Nougan/lora"
 UNCHANGED_THRESHOLD = 1e-6   # skip tensors whose diff norm is below this fraction of the weight norm
 MIN_SV = 1e-6
 CLAMP_QUANTILE = 0.99
+SHRUNK_MARKER = "_shrunk_"   # batch mode skips files whose name contains this
 
 LORA_DOWN_UP_FORMATS = [
     ("lora_down", "lora_up"),  # sd-scripts / kohya
@@ -379,7 +384,7 @@ def _bytes(sd):
 # Output path helper
 # ═════════════════════════════════════════════════════════════════════════════
 def _out_path(save_to, name):
-    """Returns (full_path, subfolder_for_ui, folder_type)."""
+    """Returns the full output path."""
     name = os.path.basename(name)
     if save_to == "models/loras":
         folder = folder_paths.get_folder_paths("loras")[0]
@@ -393,6 +398,54 @@ def _out_path(save_to, name):
     return os.path.join(full, f"{fname}_{counter:05}_.safetensors")
 
 
+def shrink_one_file(lora_name, new_rank, dynamic_method, dynamic_param, keep, drop_unmatched,
+                    output_dtype, save_to, verbose, block_range="", include="", exclude=""):
+    """Shrink a single LoRA file. Shared by the single and batch nodes.
+    Returns (output_filename, summary_message). Raises on any failure."""
+    path = folder_paths.get_full_path("loras", lora_name)
+    if path is None:
+        raise FileNotFoundError(f"LoRA not found: {lora_name}")
+    sd, metadata = comfy.utils.load_torch_file(path, return_metadata=True)
+    sd = {k.replace(".default", ""): v for k, v in sd.items()}
+    orig_bytes = _bytes(sd)
+
+    if output_dtype == "match_original":
+        first = next((k for k, v in sd.items()
+                      if k.endswith(".weight") and isinstance(v, torch.Tensor)), None)
+        if first is None:
+            raise ValueError("No .weight tensors found; not a LoRA file?")
+        save_dtype = sd[first].dtype
+    else:
+        save_dtype = _DTYPES[output_dtype]
+
+    out, info = shrink_lora_sd(sd, new_rank, _SHRINK_MAP[dynamic_method], dynamic_param, keep,
+                               drop_unmatched, save_dtype, _device(), verbose)
+    if not info["stats"] and not out:
+        raise ValueError("Nothing left: the filters removed every layer.")
+    if not info["stats"] and not info["skipped"]:
+        raise ValueError("No LoRA down/up pairs found in this file.")
+
+    ranks = [s[1] for s in info["stats"]]
+    fros = [s[2] for s in info["stats"]]
+    metadata = dict(metadata or {})
+    metadata["ss_network_dim"] = str(max(ranks)) if ranks else metadata.get("ss_network_dim", "")
+    metadata["ss_network_alpha"] = "Dynamic" if dynamic_method != "disabled" else str(max(ranks or [0]))
+    metadata["ss_training_comment"] = (
+        f"Nougan Lora Shrink: rank<= {new_rank}, method {dynamic_method}, blocks '{block_range}', "
+        f"include '{include}', exclude '{exclude}', drop_unmatched={drop_unmatched}; "
+        f"{metadata.get('ss_training_comment', '')}")
+
+    stem = os.path.splitext(os.path.basename(lora_name))[0]
+    tag = f"r{new_rank}" if dynamic_method == "disabled" else f"dyn{int(np.mean(ranks)) if ranks else 0}"
+    out_path = _out_path(save_to, f"{stem}{SHRUNK_MARKER}{tag}")
+    comfy.utils.save_torch_file(out, out_path, metadata=metadata)
+
+    msg = (f"{info['kept']} layers resized, {info['dropped']} dropped, {info['skipped']} unchanged | "
+           f"{orig_bytes / 1e6:.2f} MB -> {_bytes(out) / 1e6:.2f} MB | "
+           f"fro retained mean {np.mean(fros):.1%}" if fros else "no layers resized")
+    return os.path.basename(out_path), msg
+
+
 _EXTRACT_TYPES = ["standard", "full", "adaptive_ratio", "adaptive_quantile", "adaptive_energy", "adaptive_fro"]
 _SHRINK_METHODS = ["disabled", "sv_ratio", "sv_cumulative", "sv_fro", "sv_knee"]
 _SHRINK_MAP = {"disabled": None, "sv_ratio": "ratio", "sv_cumulative": "quantile",
@@ -404,6 +457,29 @@ _FILTER_TIPS = {
     "include": "Regex a key must match, e.g. 'w1|w3' or 'adaln'. Empty = no include filter.",
     "exclude": "Regex that removes a key, e.g. 'adaln'. Empty = no exclude filter.",
 }
+
+
+def _shrink_common_inputs():
+    """Inputs shared by the single and batch shrink nodes (everything except the file picker)."""
+    return {
+        "new_rank": ("INT", {"default": 1, "min": 1, "max": 4096, "step": 1,
+                             "tooltip": "Target rank, or the max rank when a dynamic method is set."}),
+        "dynamic_method": (_SHRINK_METHODS, {"default": "disabled"}),
+        "dynamic_param": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 2.0, "step": 0.01,
+                                    "tooltip": "sv_ratio: fraction of the largest singular value kept. "
+                                               "sv_cumulative / sv_fro: fraction retained. "
+                                               "sv_knee: sensitivity (<1 lower rank, >1 higher)."}),
+        "block_range": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["block_range"]}),
+        "include": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["include"]}),
+        "exclude": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["exclude"]}),
+        "drop_unmatched": ("BOOLEAN", {
+            "default": True,
+            "tooltip": "ON: layers outside the filters are REMOVED from the file (real shrink). "
+                       "OFF: they are kept untouched and only matched layers are rank-reduced."}),
+        "output_dtype": (["match_original", "fp16", "bf16", "fp32"], {"default": "match_original"}),
+        "save_to": (["output/loras", "models/loras"], {"default": "output/loras"}),
+        "verbose": ("BOOLEAN", {"default": True}),
+    }
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -492,65 +568,112 @@ class NouganLoraShrink:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "lora_name": (folder_paths.get_filename_list("loras"),),
-                "new_rank": ("INT", {"default": 1, "min": 1, "max": 4096, "step": 1,
-                                     "tooltip": "Target rank, or the max rank when a dynamic method is set."}),
-                "dynamic_method": (_SHRINK_METHODS, {"default": "disabled"}),
-                "dynamic_param": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 2.0, "step": 0.01,
-                                            "tooltip": "sv_ratio: fraction of the largest singular value kept. "
-                                                       "sv_cumulative / sv_fro: fraction retained. "
-                                                       "sv_knee: sensitivity (<1 lower rank, >1 higher)."}),
-                "block_range": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["block_range"]}),
-                "include": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["include"]}),
-                "exclude": ("STRING", {"default": "", "tooltip": _FILTER_TIPS["exclude"]}),
-                "drop_unmatched": ("BOOLEAN", {
-                    "default": True,
-                    "tooltip": "ON: layers outside the filters are REMOVED from the file (real shrink). "
-                               "OFF: they are kept untouched and only matched layers are rank-reduced."}),
-                "output_dtype": (["match_original", "fp16", "bf16", "fp32"], {"default": "match_original"}),
-                "save_to": (["output/loras", "models/loras"], {"default": "output/loras"}),
-                "verbose": ("BOOLEAN", {"default": True}),
-            },
-        }
+        required = {"lora_name": (folder_paths.get_filename_list("loras"),)}
+        required.update(_shrink_common_inputs())
+        return {"required": required}
 
     def execute(self, lora_name, new_rank, dynamic_method, dynamic_param, block_range, include,
                 exclude, drop_unmatched, output_dtype, save_to, verbose):
         keep = make_filter(block_range, include, exclude)
-        path = folder_paths.get_full_path("loras", lora_name)
-        sd, metadata = comfy.utils.load_torch_file(path, return_metadata=True)
-        sd = {k.replace(".default", ""): v for k, v in sd.items()}
-        orig_bytes = _bytes(sd)
+        fname, msg = shrink_one_file(lora_name, new_rank, dynamic_method, dynamic_param, keep,
+                                     drop_unmatched, output_dtype, save_to, verbose,
+                                     block_range, include, exclude)
+        log.info(f"{fname}: {msg}")
+        return {"ui": {"text": [f"{fname}: {msg}"]}, "result": ()}
 
-        if output_dtype == "match_original":
-            first = next(k for k, v in sd.items() if k.endswith(".weight") and isinstance(v, torch.Tensor))
-            save_dtype = sd[first].dtype
+
+class NouganLoraShrinkBatch:
+    """Shrinks every LoRA in models/loras (recursively) with the same settings.
+    A failure on one file is logged and the loop moves on to the next."""
+    CATEGORY = CATEGORY
+    FUNCTION = "execute"
+    OUTPUT_NODE = True
+    RETURN_TYPES = ()
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        required = {
+            "name_filter": ("STRING", {
+                "default": "",
+                "tooltip": "Regex on the LoRA path (e.g. 'minimax|^h3/'). Empty = every LoRA in the folder."}),
+            "skip_already_shrunk": ("BOOLEAN", {
+                "default": True,
+                "tooltip": f"Skip files with '{SHRUNK_MARKER}' in the name. Important when save_to is "
+                           f"models/loras, otherwise outputs get shrunk again."}),
+            "skip_if_output_exists": ("BOOLEAN", {
+                "default": True,
+                "tooltip": "Skip a LoRA if a '<name>_shrunk_*' file for it already exists in the "
+                           "chosen save location. Lets you re-run after a crash without duplicates."}),
+        }
+        required.update(_shrink_common_inputs())
+        return {"required": required}
+
+    @staticmethod
+    def _existing_outputs(save_to):
+        """Stems of '<stem>_shrunk_*' files already in the save location."""
+        if save_to == "models/loras":
+            roots = folder_paths.get_folder_paths("loras")
         else:
-            save_dtype = _DTYPES[output_dtype]
+            roots = [os.path.join(folder_paths.get_output_directory(), "loras")]
+        found = set()
+        for root in roots:
+            for _dp, _dn, files in os.walk(root):
+                for f in files:
+                    if SHRUNK_MARKER in f and f.lower().endswith(".safetensors"):
+                        found.add(f.split(SHRUNK_MARKER)[0])
+        return found
 
-        out, info = shrink_lora_sd(sd, new_rank, _SHRINK_MAP[dynamic_method], dynamic_param, keep,
-                                   drop_unmatched, save_dtype, _device(), verbose)
-        if not info["stats"] and not out:
-            raise ValueError("Nothing left: the filters removed every layer.")
+    def execute(self, name_filter, skip_already_shrunk, skip_if_output_exists, new_rank,
+                dynamic_method, dynamic_param, block_range, include, exclude, drop_unmatched,
+                output_dtype, save_to, verbose):
+        keep = make_filter(block_range, include, exclude)   # bad regex fails once, up front
+        try:
+            name_re = re.compile(name_filter) if name_filter and name_filter.strip() else None
+        except re.error as e:
+            raise ValueError(f"Invalid name_filter regex: {e}")
 
-        ranks = [s[1] for s in info["stats"]]
-        fros = [s[2] for s in info["stats"]]
-        metadata = dict(metadata or {})
-        metadata["ss_network_dim"] = str(max(ranks)) if ranks else metadata.get("ss_network_dim", "")
-        metadata["ss_network_alpha"] = "Dynamic" if dynamic_method != "disabled" else str(max(ranks or [0]))
-        metadata["ss_training_comment"] = (
-            f"Nougan Lora Shrink: rank<= {new_rank}, method {dynamic_method}, blocks '{block_range}', "
-            f"include '{include}', exclude '{exclude}', drop_unmatched={drop_unmatched}; "
-            f"{metadata.get('ss_training_comment', '')}")
+        # Snapshot the list now: outputs saved into models/loras must not extend this run.
+        files = sorted(folder_paths.get_filename_list("loras"))
+        if name_re:
+            files = [f for f in files if name_re.search(f)]
+        if skip_already_shrunk:
+            files = [f for f in files if SHRUNK_MARKER not in os.path.basename(f)]
+        existing = self._existing_outputs(save_to) if skip_if_output_exists else set()
 
-        stem = os.path.splitext(os.path.basename(lora_name))[0]
-        tag = f"r{new_rank}" if dynamic_method == "disabled" else f"dyn{int(np.mean(ranks)) if ranks else 0}"
-        out_path = _out_path(save_to, f"{stem}_shrunk_{tag}")
-        comfy.utils.save_torch_file(out, out_path, metadata=metadata)
+        ok, skipped, failed = [], [], []
+        pbar = comfy.utils.ProgressBar(max(len(files), 1))
+        log.info(f"Batch shrink: {len(files)} LoRAs queued")
 
-        msg = (f"{info['kept']} layers resized, {info['dropped']} dropped, {info['skipped']} unchanged | "
-               f"{orig_bytes / 1e6:.2f} MB -> {_bytes(out) / 1e6:.2f} MB | "
-               f"fro retained mean {np.mean(fros):.1%}" if fros else "no layers resized")
-        log.info(f"{os.path.basename(out_path)}: {msg}")
-        return {"ui": {"text": [f"{os.path.basename(out_path)}: {msg}"]}, "result": ()}
+        for i, name in enumerate(files, 1):
+            stem = os.path.splitext(os.path.basename(name))[0]
+            try:
+                if stem in existing:
+                    skipped.append(name)
+                    log.info(f"[{i}/{len(files)}] {name}: output already exists, skipped")
+                    continue
+                log.info(f"[{i}/{len(files)}] {name}")
+                fname, msg = shrink_one_file(name, new_rank, dynamic_method, dynamic_param, keep,
+                                             drop_unmatched, output_dtype, save_to, verbose,
+                                             block_range, include, exclude)
+                ok.append(fname)
+                log.info(f"[{i}/{len(files)}] -> {fname}: {msg}")
+            except comfy.model_management.InterruptProcessingException:
+                raise   # the user pressed Cancel: stop for real
+            except BaseException as e:   # includes torch OOM, bad files, anything else
+                if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                    raise
+                failed.append((name, f"{type(e).__name__}: {e}"))
+                log.error(f"[{i}/{len(files)}] {name} FAILED: {type(e).__name__}: {e}")
+                log.debug(traceback.format_exc())
+            finally:
+                gc.collect()
+                comfy.model_management.soft_empty_cache()
+                pbar.update(1)
+
+        lines = [f"Batch done: {len(ok)} shrunk, {len(skipped)} skipped, {len(failed)} failed "
+                 f"(of {len(files)})"]
+        for name, err in failed:
+            lines.append(f"FAILED {name}: {err}")
+        for line in lines:
+            log.info(line)
+        return {"ui": {"text": ["\n".join(lines)]}, "result": ()}

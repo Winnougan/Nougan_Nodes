@@ -338,6 +338,7 @@ _FEATURES = [
     ("Lora Extract + Shrink", "nougan_lora_shrink", [
         ("NouganLoraExtract", "NouganLoraExtract", "Nougan Lora Extract 🧪"),
         ("NouganLoraShrink",  "NouganLoraShrink",  "Nougan Lora Shrink 🗜️"),
+        ("NouganLoraShrinkBatch", "NouganLoraShrinkBatch", "Nougan Lora Shrink (Batch) 🗜️📚"),
     ]),
 ]
 
