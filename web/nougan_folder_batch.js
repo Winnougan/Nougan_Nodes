@@ -356,6 +356,7 @@ class FolderBatchCard {
       ids: new Map(), pending: new Set(), reported: new Set(), finished: new Set(),
       startedAt: new Map(), queuedIdx: new Set([startIndex]),
       awaitingFirst: !adopted, chainEnded: false, stopping: false,
+      queueing: 0, queueStatusVersion: 0,
       t0: performance.now(), tEnd: 0, durEma: 0, done: 0, errors: 0, sub: 0,
     };
     this.root.dataset.state = "running";
@@ -452,11 +453,14 @@ class FolderBatchCard {
   }
 
   async queueAhead(run, next) {
-    if (run.queuedIdx.has(next)) return; // dedupe (batch-count > 1, multiple tabs, etc.)
+    if (run.queuedIdx.has(next) || run.stopping || run.state !== "running") return;
     run.queuedIdx.add(next);
+    run.queueing++;
     this.setIndexWidget(next);
     try {
       const p = await app.graphToPrompt();
+      // The run may have been stopped while the async prompt was being built.
+      if (this.run !== run || run.state !== "running" || run.stopping) return;
       const res = await api.queuePrompt(0, p);
       if (res?.prompt_id) {
         if (run.stopping) {
@@ -471,11 +475,14 @@ class FolderBatchCard {
         }
       }
     } catch (e) {
+      if (this.run !== run || run.state !== "running" || run.stopping) return;
       try {
         await app.queuePrompt(0, 1); // fallback shows ComfyUI's own error dialog if invalid
       } catch (e2) {
         this.finish("error", `Could not queue item ${next + 1}: ${e2?.message || e2}`);
       }
+    } finally {
+      run.queueing = Math.max(0, run.queueing - 1);
     }
   }
 
@@ -487,6 +494,7 @@ class FolderBatchCard {
       return;
     }
     if (!run || run.state !== "running") return;
+    run.queueStatusVersion++; // a newly started prompt invalidates older empty-queue checks
     if (run.pending.has(pid)) run.pending.delete(pid);
     if (run.awaitingFirst && !run.ids.size) {
       run.ids.set(pid, run.startIndex);
@@ -539,11 +547,29 @@ class FolderBatchCard {
   }
 
   onQueueStatus(remaining) {
-    // safety net: queue went empty but we never saw the end (e.g. cleared from the Queue panel)
-    if (remaining !== 0 || !this.running) return;
+    // A zero can arrive in the gap between two chained prompts. Never treat that
+    // event alone as proof that the run ended: graphToPrompt()/queuePrompt() may
+    // still be in flight, and an older zero may arrive after the next prompt starts.
     const run = this.run;
-    setTimeout(() => {
-      if (this.run !== run || run.state !== "running") return;
+    if (!run || run.state !== "running") return;
+    const version = ++run.queueStatusVersion;
+    if (remaining !== 0) return;
+
+    setTimeout(async () => {
+      if (this.run !== run || run.state !== "running" ||
+          version !== run.queueStatusVersion || run.queueing > 0) return;
+
+      let busy = 0;
+      try {
+        const response = await api.fetchApi("/queue");
+        const q = await response.json();
+        busy = (q.queue_running?.length || 0) + (q.queue_pending?.length || 0);
+      } catch (e) {
+        return; // a failed status lookup must not stop a healthy folder run
+      }
+
+      if (this.run !== run || run.state !== "running" ||
+          version !== run.queueStatusVersion || run.queueing > 0 || busy > 0) return;
       if (run.chainEnded && run.done >= run.ids.size && run.ids.size) this.finish("done");
       else if (!run.awaitingFirst || run.ids.size) this.finish("stopped", "Queue emptied before the folder finished");
     }, 1500);
