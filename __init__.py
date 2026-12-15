@@ -331,6 +331,14 @@ _FEATURES = [
     ("Moss Prompt", "nougan_moss_prompt", [
         ("NouganMossPrompt", "NouganMossPrompt", "Nougan Moss Prompt ✍️"),
     ]),
+
+    # LoRA surgery: Extract (model/clip diff -> LoRA) and Shrink (lower rank AND/OR drop blocks and
+    # modules by block range + regex). Adapted from KJNodes' LoraExtractKJ / LoraReduceRankKJ under
+    # their own IDs, so there is no clash with KJNodes. Saves to output/loras or models/loras.
+    ("Lora Extract + Shrink", "nougan_lora_shrink", [
+        ("NouganLoraExtract", "NouganLoraExtract", "Nougan Lora Extract 🧪"),
+        ("NouganLoraShrink",  "NouganLoraShrink",  "Nougan Lora Shrink 🗜️"),
+    ]),
 ]
 
 # Frontend-only features: no Python module, no nodes, just a script in WEB_DIRECTORY that ComfyUI
