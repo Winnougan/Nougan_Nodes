@@ -595,7 +595,7 @@ class NouganLoraShrinkBatch:
         required = {
             "name_filter": ("STRING", {
                 "default": "",
-                "tooltip": "Regex on the LoRA path (e.g. 'minimax|^h3/'). Empty = every LoRA in the folder."}),
+                "tooltip": "Regex on the LoRA path (e.g. 'minimax|^h3/'). Use / or \\\\ for folders. Empty = every LoRA in the folder."}),
             "skip_already_shrunk": ("BOOLEAN", {
                 "default": True,
                 "tooltip": f"Skip files with '{SHRUNK_MARKER}' in the name. Important when save_to is "
@@ -627,15 +627,20 @@ class NouganLoraShrinkBatch:
                 dynamic_method, dynamic_param, block_range, include, exclude, drop_unmatched,
                 output_dtype, save_to, verbose):
         keep = make_filter(block_range, include, exclude)   # bad regex fails once, up front
+        # Normalise separators so 'h3\\Chars', 'h3/Chars' and Windows-style paths all work.
+        name_filter = (name_filter or "").strip().replace("\\\\", "/")
+        if name_filter:
+            # A lone backslash before a non-regex char is almost certainly a path separator.
+            name_filter = re.sub(r"\\(?![dDwWsSbBAZ.\[\](){}|*+?^$/])", "/", name_filter)
         try:
-            name_re = re.compile(name_filter) if name_filter and name_filter.strip() else None
+            name_re = re.compile(name_filter) if name_filter else None
         except re.error as e:
             raise ValueError(f"Invalid name_filter regex: {e}")
 
         # Snapshot the list now: outputs saved into models/loras must not extend this run.
         files = sorted(folder_paths.get_filename_list("loras"))
         if name_re:
-            files = [f for f in files if name_re.search(f)]
+            files = [f for f in files if name_re.search(f.replace("\\", "/"))]
         if skip_already_shrunk:
             files = [f for f in files if SHRUNK_MARKER not in os.path.basename(f)]
         existing = self._existing_outputs(save_to) if skip_if_output_exists else set()
