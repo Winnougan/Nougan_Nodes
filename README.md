@@ -1,8 +1,7 @@
 <div align="center">
 
 # 🌀 Winnougan (Nougan's Nodes)
-<img width="1672" height="941" alt="Nougan poster" src="https://github.com/user-attachments/assets/20f56fbe-e2cf-4094-94c2-1b14dce04e5f" />
-
+<img width="2688" height="1512" alt="Girl_holding_sign_in_spacesuit_e28b9ffb_2K" src="https://github.com/user-attachments/assets/4a5bedb4-ccfd-4c98-8c5d-4e5b576714db" />
 <br>
 
 [![YouTube](https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@Winnougan)
