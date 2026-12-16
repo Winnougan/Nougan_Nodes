@@ -360,6 +360,8 @@ _WEB_ONLY = [
     ("Group Box", "nougan_group_box.js"),
     # Hold S and click a group's title (or slash across several) to bypass everything inside; again to restore.
     ("Group Switch", "nougan_group_switch.js"),
+    # Group bypass toggles with right-click-to-hide rows and a Restore button; hidden rows persist per node.
+    ("Smart Group Bypasser", "nougan_smart_group_bypasser.js"),
     # Hold C and drag node -> node to connect the best matching sockets (Shift = all, Alt = hide links);
     # hold C and drag across wires to cut them. Live preview HUD, auto-reverse, drop on a socket to
     # force it, Esc cancels. Legacy Alt/Ctrl/Shift + RMB gestures kept. Based on CRZ Node Wrangler.
