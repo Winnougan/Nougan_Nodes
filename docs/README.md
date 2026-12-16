@@ -21,6 +21,7 @@ One page per node family.
 | [RefMod 🧬](refmod.md) | MiniMax H3 character references · Bake (portraits + audio → one file) · Loader · Apply · card UI · curves and scramble · credits |
 | [GIF Maker 🎞️](gif-maker.md) | Video to GIF / WebP / MP4 · visual timeline trim · on-video crop · social presets · live size estimate · frames output · HTTP endpoints · troubleshooting |
 | [Canvas Tools 🖱️](canvas-tools.md) | Zip Ties · Bypass Slash · Smart Guides + tidy by dependency · Subgraph Box · Group Box · hold-a-key gestures · key map · troubleshooting |
+| [Smart Group Bypasser 🎛️](smart-group-bypasser.md) | Real group enable/bypass toggles · per-row × removal · Restore · bulk actions · group navigation · saved visibility · troubleshooting |
 | [Automagic 2222: Live Panel 🪟](live-panel.md) | Floating dockable panel · live-edit checkpoint / CLIP / VAE / resolution / duration / samplers / LoRAs · rename, hide, reorder · Reload (R) · visual presets · Support links · troubleshooting |
 | [Automagic 2222: Paste Stack 📋](paste-stack.md) | Floating clipboard history · one-click paste of text, images and copied files · click a card to copy it back · drag an image onto Load Image · minimize to a chip · WebGPU backdrop · storage and limits · troubleshooting |
 | [ Nougan Gallery Load 🗂️ 📋](Gallery_Load.md) | Floating clipboard history · one-click paste of text, images and copied files · click a card to copy it back · drag an image onto Load Image · minimize to a chip · WebGPU backdrop · storage and limits · troubleshooting |
