@@ -582,6 +582,49 @@ class NouganLoraShrink:
         return {"ui": {"text": [f"{fname}: {msg}"]}, "result": ()}
 
 
+def _make_name_matcher(text):
+    """Returns matches(relative_lora_name) -> bool. Accepts, in this order:
+      a full folder path inside a loras root   D:\\ComfyUI\\models\\loras\\MOSS
+      a folder relative to a loras root        MOSS  or  h3\\Chars
+      a case-insensitive regex                 minimax|^h3/
+    Empty matches everything."""
+    text = (text or "").strip().strip("\"'").strip()
+    if not text:
+        return lambda name: True
+
+    def norm(p):
+        return p.replace("\\", "/").rstrip("/")
+
+    def in_folder(rel):
+        if rel in ("", "."):
+            return lambda name: True
+        prefix = norm(rel).lower() + "/"
+        return lambda name: norm(name).lower().startswith(prefix)
+
+    roots = folder_paths.get_folder_paths("loras")
+    if os.path.isabs(text) or re.match(r"^[A-Za-z]:[\\/]", text):
+        target = norm(os.path.normpath(text))
+        for root in roots:
+            r = norm(os.path.normpath(root))
+            if target.lower() == r.lower():
+                return in_folder("")
+            if target.lower().startswith(r.lower() + "/"):
+                return in_folder(target[len(r) + 1:])
+        raise ValueError(f"{text} is not inside any of ComfyUI's LoRA folders: {roots}")
+
+    plain = norm(text)
+    if ".." not in plain.split("/"):
+        for root in roots:
+            if os.path.isdir(os.path.join(root, plain)):
+                return in_folder(plain)
+
+    try:
+        rx = re.compile(text, re.IGNORECASE)
+    except re.error as e:
+        raise ValueError(f"name_filter is neither an existing folder nor a valid regex: {e}")
+    return lambda name: bool(rx.search(norm(name)))
+
+
 class NouganLoraShrinkBatch:
     """Shrinks every LoRA in models/loras (recursively) with the same settings.
     A failure on one file is logged and the loop moves on to the next."""
@@ -595,7 +638,8 @@ class NouganLoraShrinkBatch:
         required = {
             "name_filter": ("STRING", {
                 "default": "",
-                "tooltip": "Regex on the LoRA path (e.g. 'minimax|^h3/'). Use / or \\\\ for folders. Empty = every LoRA in the folder."}),
+                "tooltip": "A folder (MOSS, or a full path inside models/loras, subfolders included) "
+                           "or a regex (e.g. 'minimax|^h3/'). Empty = every LoRA."}),
             "skip_already_shrunk": ("BOOLEAN", {
                 "default": True,
                 "tooltip": f"Skip files with '{SHRUNK_MARKER}' in the name. Important when save_to is "
@@ -627,22 +671,20 @@ class NouganLoraShrinkBatch:
                 dynamic_method, dynamic_param, block_range, include, exclude, drop_unmatched,
                 output_dtype, save_to, verbose):
         keep = make_filter(block_range, include, exclude)   # bad regex fails once, up front
-        # Normalise separators so 'h3\\Chars', 'h3/Chars' and Windows-style paths all work.
-        name_filter = (name_filter or "").strip().replace("\\\\", "/")
-        if name_filter:
-            # A lone backslash before a non-regex char is almost certainly a path separator.
-            name_filter = re.sub(r"\\(?![dDwWsSbBAZ.\[\](){}|*+?^$/])", "/", name_filter)
-        try:
-            name_re = re.compile(name_filter) if name_filter else None
-        except re.error as e:
-            raise ValueError(f"Invalid name_filter regex: {e}")
+        matches = _make_name_matcher(name_filter)
 
         # Snapshot the list now: outputs saved into models/loras must not extend this run.
-        files = sorted(folder_paths.get_filename_list("loras"))
-        if name_re:
-            files = [f for f in files if name_re.search(f.replace("\\", "/"))]
+        all_files = sorted(folder_paths.get_filename_list("loras"))
+        files = [f for f in all_files if matches(f)]
+        matched = len(files)
         if skip_already_shrunk:
             files = [f for f in files if SHRUNK_MARKER not in os.path.basename(f)]
+        if not files:
+            if matched:
+                raise ValueError(f"All {matched} matching LoRAs have '{SHRUNK_MARKER}' in the name. "
+                                 f"Turn off skip_already_shrunk to process them.")
+            raise ValueError(f"name_filter {name_filter!r} matched 0 of the {len(all_files)} LoRAs ComfyUI "
+                             f"can see. LoRA folders: {folder_paths.get_folder_paths('loras')}")
         existing = self._existing_outputs(save_to) if skip_if_output_exists else set()
 
         ok, skipped, failed = [], [], []
