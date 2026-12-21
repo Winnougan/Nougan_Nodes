@@ -290,7 +290,7 @@ class InspectorPanel {
       this.render(data);
       this.setProgress(data.warning
         ? { stage: "error", value: 1, message: "⚠ " + data.warning }
-        : { stage: "done", value: 1, message: "Done" });
+        : { stage: "done", value: 1, message: data.match_note ? "Done · " + data.match_note : "Done" });
     } catch (err) {
       this.setError(err.message || "inspection failed");
     } finally {
@@ -430,6 +430,7 @@ class InspectorPanel {
       </div>
       ${strip}
       ${row("file", meta.lora_file)}
+      ${row("matched", meta.match_note)}
       ${row("trained", [loc.resolution ? loc.resolution + " px" : null,
                         loc.clip_skip ? "clip skip " + loc.clip_skip : null,
                         loc.steps ? loc.steps + " steps" : null].filter(Boolean).join(" · "))}
