@@ -6,6 +6,18 @@ Quantize diffusion models, checkpoints, text encoders and VAEs, with **any blend
 
 Find it under `Nougan/Model Tools`.
 
+## How it fits together
+
+| Node | What it does |
+|---|---|
+| **Nougan Converter ⚗️** | Quantizes the model |
+| **Nougan Quant Checker 🔬** | Shows which format each layer got |
+| **Nougan Layer Rules Advisor 🧭** | Drafts `layer_rules` from a bf16 model |
+
+```
+bf16 model → Advisor (optional) → Converter → Checker → A/B test
+```
+
 ## Quick start
 
 1. Pick a `mode` and your model.
@@ -64,7 +76,7 @@ img_mlp = w4a16
 final_layer = bf16
 ```
 
-The first match wins. Pinned layers don't count toward the budget. Overrides in `nougan_converter_models.json` still take priority.
+The first match wins. Pinned layers don't count toward the budget. A rule beats the pins and blacklists in `nougan_converter_models.json`.
 
 ## Block ranges
 
@@ -82,7 +94,7 @@ layers.{last}.mlp = w5      # final block
 
 **`te_sandwich`** (Qwen3-VL text encoders): both ends of the text stack at w4, the middle MLP / q / o at w3, k and v at w6, vision mergers and token embeddings at w8, vision blocks in bf16.
 
-An explicit rule beats `models.json` pins and blacklists. Embeddings only accept w8 or fp8.
+An explicit rule beats `models.json` pins and blacklists, so keep prefixes specific. A bare `attn` rule also hits protected side stacks. Embeddings only accept w8 or fp8.
 
 ## Other targets
 
@@ -96,6 +108,28 @@ An explicit rule beats `models.json` pins and blacklists. Embeddings only accept
 - **Blending takes longer** than a single format, because each layer is tried in every option.
 - **Requirements:** a recent `comfy-kitchen` with 3-bit and 5-bit support (tested with 0.2.44).
 - **Set `strict`** to stop instead of saving a file if any layer falls back to full precision.
+
+## Quant Checker 🔬
+
+Pick a model from `diffusion_models`, `checkpoints` or `text_encoders`, or paste a path, then queue.
+
+- **`map`:** a colour-coded picture of formats, block by block (first 200 rows)
+- **`report`:** every layer as text
+
+Outside ComfyUI, run `python check_quants.py` and paste the path.
+
+## Layer Rules Advisor 🧭
+
+Point it at a **bf16 original** and pick `cautious`, `balanced` or `aggressive`.
+
+- **`layer_rules`:** a draft you can wire straight into the converter
+- **`llm_prompt`:** the model layout and rule syntax, for a local LLM (LM Studio, Unsloth)
+
+The draft is a heuristic from layer names and sizes. It is not measured, so always compare the result.
+
+## Output names
+
+The filename comes from `blend`, quotas and `recipe`, **not** from `layer_rules`. Rename the file before converting again with different rules, or it gets overwritten.
 
 ## Credits
 
