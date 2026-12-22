@@ -136,6 +136,98 @@ def blend_tag(formats):
     return "-".join(format_label(f) for f in formats)
 
 
+def parse_quota(spec: str):
+    """"w3:25, w4:50, w5:25" -> {format: share of weights}. Shares are normalised to 1."""
+    shares = {}
+    for item in re.split(r"[,;+\n]+", spec):
+        if not item.strip():
+            continue
+        name, sep, number = item.partition(":")
+        formats = parse_blend(name) if sep and name.strip() else []
+        try:
+            value = float(number.strip().rstrip("%"))
+        except ValueError:
+            value = -1.0
+        if len(formats) != 1 or value < 0:
+            raise ValueError(f"Quota '{item.strip()}' must look like: w4:50 (one format per entry).")
+        shares[formats[0]] = shares.get(formats[0], 0.0) + value
+    total = sum(shares.values())
+    if total <= 0:
+        raise ValueError("Quota shares add up to zero.")
+    return {f: v / total for f, v in shares.items() if v > 0}
+
+
+def allocate_quota(layers, shares):
+    """Hand out formats by share of weights: highest error gets the most bits.
+
+    Layers are ranked by their error at the narrowest format. Returns one
+    format per layer, falling back to the nearest one that worked for it.
+    """
+    order = sorted(shares, key=lambda f: (BLEND_BITS[f[0]], f[1]))
+    rank = sorted(range(len(layers)),
+                  key=lambda i: layers[i]["options"].get(order[0], float("inf")))
+    total = sum(l["n"] for l in layers) or 1
+    picks, done = [None] * len(layers), 0
+    for i in rank:
+        middle = (done + layers[i]["n"] / 2) / total
+        done += layers[i]["n"]
+        edge, choice = 0.0, len(order) - 1
+        for j, fmt in enumerate(order):
+            edge += shares[fmt]
+            if middle <= edge:
+                choice = j
+                break
+        usable = [j for j, f in enumerate(order) if f in layers[i]["options"]]
+        picks[i] = order[min(usable, key=lambda j: (abs(j - choice), -j))]
+    return picks
+
+
+# Built-in layer_rules. Your own rules are checked first.
+# te_sandwich: protect both ends of a Qwen3-VL text encoder, squeeze the middle.
+RECIPES = {"none": "", "te_sandwich": """
+k_proj = w6
+v_proj = w6
+visual.blocks = bf16
+merger = w8
+embed_tokens = w8
+layers.{last}.mlp.down_proj = w5
+layers.{0-8%}.mlp = w4
+layers.{90-100%}.mlp = w4
+layers.{0-12%}.self_attn.q_proj = w4
+layers.{0-12%}.self_attn.o_proj = w4
+layers.{86-100%}.self_attn.q_proj = w4
+layers.{88-100%}.self_attn.o_proj = w4
+layers.{0-100%} = w3
+"""}
+
+_RANGE_RE = re.compile(r"^(.*)\{(last|(\d+)-(\d+)(%?))\}(.*)$")
+
+
+def rule_matches(pattern: str, key: str, keys) -> bool:
+    """Substring match, plus an optional block range after a prefix:
+
+    layers.{6-42}      block numbers, inclusive
+    layers.{0-8%}      position in the stack, upper bound excluded (100% = end)
+    layers.{last}      the final block
+    """
+    m = _RANGE_RE.match(pattern)
+    if not m:
+        return pattern in key
+    prefix, span, lo, hi, pct, suffix = m.groups()
+    found = re.search(re.escape(prefix) + r"(\d+)", key)
+    if not found or suffix not in key[found.end():]:
+        return False
+    index = int(found.group(1))
+    numbers = re.compile(re.escape(prefix) + r"(\d+)")
+    count = 1 + max(int(n.group(1)) for n in map(numbers.search, keys) if n)
+    if span == "last":
+        return index == count - 1
+    if not pct:
+        return int(lo) <= index <= int(hi)
+    position = 100 * index / count
+    return int(lo) <= position and (position < int(hi) or int(hi) >= 100)
+
+
 def parse_layer_rules(text: str):
     """One "substring = format" per line; # starts a comment."""
     rules = []
@@ -1939,7 +2031,8 @@ class NouganConverter:
                 "target_format": (TARGET_FORMATS, {"default": "blend"}),
                 "blend": ("STRING", {"default": "w3w4w5", "tooltip":
                     "[blend targets] Any mix: w3w4w5, w3a16, w3w5w8, w4a8 + nvfp4 + bf16. "
-                    "Widths 3/4/5/6/8/16, a8 (default) or a16. Also fp8, mxfp8, nvfp4, w4a4."}),
+                    "Widths 3/4/5/6/8/16, a8 (default) or a16. Also fp8, mxfp8, nvfp4, w4a4. "
+                    "Quota mode: w3:25, w4:50, w5:25 (share of weights)."}),
                 "blend_avg_bits": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 16.0, "step": 0.05,
                     "tooltip": "Average weight bits to spend. 0 = halfway between narrowest and widest."}),
                 "layer_rules": ("STRING", {"default": "", "multiline": True, "tooltip":
@@ -2087,6 +2180,8 @@ class NouganConverter:
                         ),
                     },
                 ),
+                "recipe": (list(RECIPES), {"default": "none", "tooltip":
+                    "[blend targets] Built-in layer rules. te_sandwich is for Qwen3-VL text encoders."}),
             },
         }
 
@@ -2120,6 +2215,7 @@ class NouganConverter:
         blend="w3w4w5",
         blend_avg_bits=0.0,
         layer_rules="",
+        recipe="none",
     ):
         target_format = target_format.strip()
 
@@ -2166,12 +2262,18 @@ class NouganConverter:
         is_w5a8 = target_format in ("w5a8_convrot", "w5a8_convrot_pruned")
         is_awq_w4a16 = target_format == "awq_w4a16"
         is_blend = target_format in BLEND_TARGETS
-        blend_formats = parse_blend(blend) if is_blend else []
-        blend_rules = parse_layer_rules(layer_rules) if is_blend else []
+        blend_shares = parse_quota(blend) if is_blend and ":" in blend else {}
+        blend_formats = list(blend_shares) or (parse_blend(blend) if is_blend else [])
+        blend_rules = (
+            parse_layer_rules(layer_rules) + parse_layer_rules(RECIPES[recipe])
+        ) if is_blend else []
         blend_backends = {}
         out_tag = target_format
         if is_blend:
-            out_tag = blend_tag(blend_formats) + ("_pruned" if is_pruned_format else "")
+            out_tag = (
+                "-".join(f"{format_label(f)}p{round(v * 100)}" for f, v in blend_shares.items())
+                if blend_shares else blend_tag(blend_formats)
+            ) + ("" if recipe == "none" else f"-{recipe}") + ("_pruned" if is_pruned_format else "")
         blend_pending = []
         is_w4a4 = target_format == "w4a4"
         is_w8a16 = target_format in W8A16_TARGET_FORMATS
@@ -2598,6 +2700,26 @@ class NouganConverter:
                     # comfy_quant injection in convert_old_quants() lands on the
                     # same path.
                     base_k_meta = base_k_file
+
+                    # An explicit rule beats profile pins, blacklists and the embed guard.
+                    rule = next((f for p, f in blend_rules if rule_matches(p, k, sd)), None)
+                    if rule and "embed" in k.lower() and rule[0] not in ("w8", "fp8"):
+                        print(f"⚠️ {k}: embeddings can only be w8 or fp8, rule ignored.")
+                        rule = None
+                    if rule:
+                        try:
+                            quantize_format(v.to(device=device, dtype=torch.bfloat16).float(), rule, blend_backends)
+                        except Exception as e:
+                            print(f"⚠️ {format_label(rule)} failed for {k}: {e}")
+                            new_sd[k] = v.to(dtype=torch.bfloat16)
+                            counts["blend_failed_bf16"] += 1
+                            continue
+                        bits = BLEND_BITS[rule[0]]
+                        blend_pending.append({
+                            "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": True,
+                            "options": {bits: 0.0}, "formats": {bits: rule},
+                        })
+                        continue
 
                     # [EMBED-GUARD] ComfyUI's format spec only accepts
                     # float8_e4m3fn, float8_e5m2, or int8_tensorwise for
@@ -3028,16 +3150,16 @@ class NouganConverter:
                         # The choice needs every layer's error, so it happens after the loop.
                         v_tensor_ready = v_tensor.float().contiguous()
                         _energy = v_tensor_ready.pow(2).sum().item() or 1.0
-                        rule = next((f for p, f in blend_rules if p in k), None)
-                        best = {}  # weight bits -> (error, format)
-                        for _fmt in ([rule] if rule else blend_formats):
+                        best = {}  # weight bits (quota: format) -> (error, format)
+                        for _fmt in blend_formats:
                             try:
                                 _, _, _deq = quantize_format(v_tensor_ready, _fmt, blend_backends)
                                 _err = (_deq - v_tensor_ready).pow(2).sum().item() / _energy
                             except Exception as e:
                                 print(f"⚠️ {format_label(_fmt)} failed for {k}: {e}")
                                 continue
-                            _bits = BLEND_BITS[_fmt[0]]
+                            # quota mode keeps every format, even two of the same size
+                            _bits = _fmt if blend_shares else BLEND_BITS[_fmt[0]]
                             _old = best.get(_bits)
                             # same size: lower error wins, a tie goes to 16-bit activations
                             if _old is None or _err < _old[0] * 0.999 or (
@@ -3048,7 +3170,7 @@ class NouganConverter:
                             print("📏 " + k + ": " + " | ".join(
                                 f"{format_label(f)} {math.sqrt(err):.2%}" for err, f in best.values()))
                             blend_pending.append({
-                                "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": rule is not None,
+                                "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": False,
                                 "options": {b: e for b, (e, _) in best.items()},
                                 "formats": {b: f for b, (_, f) in best.items()},
                             })
@@ -3388,7 +3510,12 @@ class NouganConverter:
         if blend_pending:
             free = [l for l in blend_pending if not l["pinned"]]
             picks = {}
-            if free:
+            if free and blend_shares:
+                picks = {l["key"]: f for l, f in zip(free, allocate_quota(free, blend_shares))}
+                _total = sum(l["n"] for l in free)
+                _avg = sum(l["n"] * BLEND_BITS[picks[l["key"]][0]] for l in free) / _total
+                print(f"🎚️ Quota blend: {_avg:.2f} average bits (blend_avg_bits is ignored)")
+            elif free:
                 all_bits = [BLEND_BITS[n] for n, _ in blend_formats]
                 lo, hi = min(all_bits), max(all_bits)
                 budget = (lo + hi) / 2 if blend_avg_bits <= 0 else min(max(blend_avg_bits, lo), hi)
