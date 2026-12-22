@@ -2680,25 +2680,25 @@ class NouganConverter:
 
                 if v.ndim == 2 and k.endswith(".weight"):
                     base_k_meta = k[:-len(".weight")]
-                # An explicit rule beats profile pins, blacklists and the embed guard.
-                rule = next((f for p, f in blend_rules if rule_matches(p, k, sd)), None)
-                if rule and "embed" in k.lower() and rule[0] not in ("w8", "fp8"):
-                    print(f"⚠️ {k}: embeddings can only be w8 or fp8, rule ignored.")
-                    rule = None
-                if rule:
-                    try:
-                        quantize_format(v.to(device=device, dtype=torch.bfloat16).float(), rule, blend_backends)
-                    except Exception as e:
-                        print(f"⚠️ {format_label(rule)} failed for {k}: {e}")
-                        new_sd[k] = v.to(dtype=torch.bfloat16)
-                        counts["blend_failed_bf16"] += 1
+                    # An explicit rule beats profile pins, blacklists and the embed guard.
+                    rule = next((f for p, f in blend_rules if rule_matches(p, k, sd)), None)
+                    if rule and "embed" in k.lower() and rule[0] not in ("w8", "fp8"):
+                        print(f"⚠️ {k}: embeddings can only be w8 or fp8, rule ignored.")
+                        rule = None
+                    if rule:
+                        try:
+                            quantize_format(v.to(device=device, dtype=torch.bfloat16).float(), rule, blend_backends)
+                        except Exception as e:
+                            print(f"⚠️ {format_label(rule)} failed for {k}: {e}")
+                            new_sd[k] = v.to(dtype=torch.bfloat16)
+                            counts["blend_failed_bf16"] += 1
+                            continue
+                        bits = BLEND_BITS[rule[0]]
+                        blend_pending.append({
+                            "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": True,
+                            "options": {bits: 0.0}, "formats": {bits: rule},
+                        })
                         continue
-                    bits = BLEND_BITS[rule[0]]
-                    blend_pending.append({
-                        "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": True,
-                        "options": {bits: 0.0}, "formats": {bits: rule},
-                    })
-                    continue
 
                 if is_pruned_format and active_pruned_extra:
                     if any(name in k for name in active_pruned_extra) and not any(name in k for name in active_blacklist):
