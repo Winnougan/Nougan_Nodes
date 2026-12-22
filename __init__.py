@@ -340,6 +340,9 @@ _FEATURES = [
         ("NouganLoraShrink",  "NouganLoraShrink",  "Nougan Lora Shrink 🗜️"),
         ("NouganLoraShrinkBatch", "NouganLoraShrinkBatch", "Nougan Lora Shrink (Batch) 🗜️📚"),
     ]),
+    ("Nougan Converter", "nougan_converter", [
+        ("NouganConverter", "NouganConverter", "Nougan Converter ⚗️"),
+    ]),
 ]
 
 # Frontend-only features: no Python module, no nodes, just a script in WEB_DIRECTORY that ComfyUI
