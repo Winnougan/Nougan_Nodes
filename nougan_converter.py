@@ -231,9 +231,11 @@ def rule_matches(pattern: str, key: str, keys) -> bool:
 def parse_layer_rules(text: str):
     """One "substring = format" per line; # starts a comment."""
     rules = []
-    for line in (text or "").splitlines():
+    # tolerate LLM output: drop reasoning blocks and code fences
+    text = re.sub(r"(?s)<think>.*?</think>", "", text or "")
+    for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
-        if not line:
+        if not line or line.startswith("```"):
             continue
         pattern, sep, fmt = line.partition("=")
         formats = parse_blend(fmt) if sep and pattern.strip() and fmt.strip() else []
@@ -2676,6 +2678,28 @@ class NouganConverter:
                     active_w4a8_keep_fp16 = w4a8_keep_fp16
                     active_awq_w4a16_layers = awq_w4a16_layers
 
+                if v.ndim == 2 and k.endswith(".weight"):
+                    base_k_meta = k[:-len(".weight")]
+                # An explicit rule beats profile pins, blacklists and the embed guard.
+                rule = next((f for p, f in blend_rules if rule_matches(p, k, sd)), None)
+                if rule and "embed" in k.lower() and rule[0] not in ("w8", "fp8"):
+                    print(f"⚠️ {k}: embeddings can only be w8 or fp8, rule ignored.")
+                    rule = None
+                if rule:
+                    try:
+                        quantize_format(v.to(device=device, dtype=torch.bfloat16).float(), rule, blend_backends)
+                    except Exception as e:
+                        print(f"⚠️ {format_label(rule)} failed for {k}: {e}")
+                        new_sd[k] = v.to(dtype=torch.bfloat16)
+                        counts["blend_failed_bf16"] += 1
+                        continue
+                    bits = BLEND_BITS[rule[0]]
+                    blend_pending.append({
+                        "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": True,
+                        "options": {bits: 0.0}, "formats": {bits: rule},
+                    })
+                    continue
+
                 if is_pruned_format and active_pruned_extra:
                     if any(name in k for name in active_pruned_extra) and not any(name in k for name in active_blacklist):
                         active_blacklist = list(active_blacklist) + [n for n in active_pruned_extra if n in k]
@@ -2700,26 +2724,6 @@ class NouganConverter:
                     # comfy_quant injection in convert_old_quants() lands on the
                     # same path.
                     base_k_meta = base_k_file
-
-                    # An explicit rule beats profile pins, blacklists and the embed guard.
-                    rule = next((f for p, f in blend_rules if rule_matches(p, k, sd)), None)
-                    if rule and "embed" in k.lower() and rule[0] not in ("w8", "fp8"):
-                        print(f"⚠️ {k}: embeddings can only be w8 or fp8, rule ignored.")
-                        rule = None
-                    if rule:
-                        try:
-                            quantize_format(v.to(device=device, dtype=torch.bfloat16).float(), rule, blend_backends)
-                        except Exception as e:
-                            print(f"⚠️ {format_label(rule)} failed for {k}: {e}")
-                            new_sd[k] = v.to(dtype=torch.bfloat16)
-                            counts["blend_failed_bf16"] += 1
-                            continue
-                        bits = BLEND_BITS[rule[0]]
-                        blend_pending.append({
-                            "key": k, "meta": base_k_meta, "n": v.numel(), "pinned": True,
-                            "options": {bits: 0.0}, "formats": {bits: rule},
-                        })
-                        continue
 
                     # [EMBED-GUARD] ComfyUI's format spec only accepts
                     # float8_e4m3fn, float8_e5m2, or int8_tensorwise for

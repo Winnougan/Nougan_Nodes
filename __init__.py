@@ -343,6 +343,12 @@ _FEATURES = [
     ("Nougan Converter", "nougan_converter", [
         ("NouganConverter", "NouganConverter", "Nougan Converter ⚗️"),
     ]),
+    ("Nougan Quant Checker", "nougan_quant_checker", [
+        ("NouganQuantChecker", "NouganQuantChecker", "Nougan Quant Checker 🔬"),
+    ]),
+    ("Nougan Rules Advisor", "nougan_rules_advisor", [
+        ("NouganRulesAdvisor", "NouganRulesAdvisor", "Nougan Layer Rules Advisor 🧭"),
+    ]),
 ]
 
 # Frontend-only features: no Python module, no nodes, just a script in WEB_DIRECTORY that ComfyUI
