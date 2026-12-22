@@ -42,6 +42,18 @@ Output is saved as `<model>-<blend>.safetensors`. Diffusion models go to your `d
 
 Between formats of the same size, the lower weight error wins. An a8 / a16 tie goes to a16.
 
+## Quota mode
+
+Force a real mix by giving each format a share of the weights:
+
+```
+w3:25, w4:50, w5:25
+```
+
+Layers with the highest weight error get the most bits. `blend_avg_bits` is ignored, and layer rules still apply first. Shares are approximate, because whole layers are assigned.
+
+Without quotas, layers with similar error tend to all land on the same width.
+
 ## Layer rules
 
 Pin layers by name, one rule per line:
@@ -53,6 +65,24 @@ final_layer = bf16
 ```
 
 The first match wins. Pinned layers don't count toward the budget. Overrides in `nougan_converter_models.json` still take priority.
+
+## Block ranges
+
+Rules can target blocks by number or position:
+
+```
+layers.{6-42}.mlp = w3      # block numbers, inclusive
+layers.{0-8%} = w4          # first 8% of the stack
+layers.{last}.mlp = w5      # final block
+```
+
+## Recipes
+
+`recipe` adds built-in rules. Your own `layer_rules` are checked first.
+
+**`te_sandwich`** (Qwen3-VL text encoders): both ends of the text stack at w4, the middle MLP / q / o at w3, k and v at w6, vision mergers and token embeddings at w8, vision blocks in bf16.
+
+An explicit rule beats `models.json` pins and blacklists. Embeddings only accept w8 or fp8.
 
 ## Other targets
 
