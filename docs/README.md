@@ -11,6 +11,7 @@ One page per node family.
 | [Lora Inspector 🔍](lora-inspector.md) | Civitai lookup, sample strip, caching, HTTP endpoint |
 | [Regional Character LoRA 🎭](regional-character-lora.md) | Token-space masking, regions, recon tool, debugging |
 | [Prompt Relay 🎬](prompt-relay.md) | Timeline editor, epsilon tuning, technical deep dives |
+| [Prompt Batch Loader 📜](prompt-batch.md) | Load prompts from a .txt file · numbered or blank-line splitting · Queue All · resume · numbered filenames · troubleshooting |
 | [LM Studio Bridge 🧠](lm-studio-bridge.md) | Dev-server setup, vision/audio/video, Krea 2 prompt director |
 | [Dataset Captioning 📂](dataset-captioning.md) | Folder Batch Loader · Save Caption (Match Image Name) · whole-folder auto-run · LoRA dataset prep |
 | [Bounding Boxes 🔲](bounding-boxes.md) | Box editor · layers and right-click menu · LLM layout prompt · MOSS-Image layouts |
@@ -24,6 +25,6 @@ One page per node family.
 | [Smart Group Bypasser 🎛️](smart-group-bypasser.md) | Real group enable/bypass toggles · per-row × removal · Restore · bulk actions · group navigation · saved visibility · troubleshooting |
 | [Automagic 2222: Live Panel 🪟](live-panel.md) | Floating dockable panel · live-edit checkpoint / CLIP / VAE / resolution / duration / samplers / LoRAs · rename, hide, reorder · Reload (R) · visual presets · Support links · troubleshooting |
 | [Automagic 2222: Paste Stack 📋](paste-stack.md) | Floating clipboard history · one-click paste of text, images and copied files · click a card to copy it back · drag an image onto Load Image · minimize to a chip · WebGPU backdrop · storage and limits · troubleshooting |
-| [ Nougan Gallery Load 🗂️ 📋](Gallery_Load.md) | Floating clipboard history · one-click paste of text, images and copied files · click a card to copy it back · drag an image onto Load Image · minimize to a chip · WebGPU backdrop · storage and limits · troubleshooting |
+| [Nougan Gallery Load 🗂️](Gallery_Load.md) | Thumbnail gallery loader · pick or paste a folder · magnify slider · scrub bar · click / shift / marquee select · one IMAGE output per selected image |
 | [Lora Extract + Shrink 🧪🗜️](lora-shrink.md) | Shrink a LoRA (lower rank, drop blocks and modules) · Extract a LoRA from two models · block range + regex filters · exact SVD · save to output or models/loras · recipes · good to know |
 | [Nougan Converter ⚗️](nougan-converter.md) | Model quantization · per-layer blends of any format · a8 / a16 · bit budget and quotas · layer rules and recipes · Quant Checker · Layer Rules Advisor · GGUF and single-format targets |
