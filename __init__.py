@@ -340,6 +340,11 @@ _FEATURES = [
         ("NouganLoraShrink",  "NouganLoraShrink",  "Nougan Lora Shrink 🗜️"),
         ("NouganLoraShrinkBatch", "NouganLoraShrinkBatch", "Nougan Lora Shrink (Batch) 🗜️📚"),
     ]),
+    # Batch prompts from a .txt (numbered and/or blank-line separated), one per queued run.
+    # "Load .txt" and "Queue All" buttons live in web/nougan_prompt_batch.js.
+    ("Prompt Batch Loader", "nougan_prompt_batch", [
+        ("NouganPromptBatchLoader", "NouganPromptBatchLoader", "Nougan Prompt Batch Loader 📜"),
+    ]),
     ("Nougan Converter", "nougan_converter", [
         ("NouganConverter", "NouganConverter", "Nougan Converter ⚗️"),
     ]),
