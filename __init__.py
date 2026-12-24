@@ -213,6 +213,11 @@ _FEATURES = [
     ("Save Video", "nougan_save_video", [
         ("NouganSaveVideo", "NouganSaveVideo", "Nougan Save Video 🎬"),
     ]),
+    # Frames (+ audio) -> temp MP4 played on the node, IMAGE / AUDIO passed through
+    # (web/nougan_video_preview.js). Encodes with PyAV (bundled with ComfyUI).
+    ("Video Preview", "nougan_video_preview", [
+        ("NouganVideoPreview", "NouganVideoPreview", "Nougan Video Preview 📺"),
+    ]),
     # Visual crop / trim / resize video loader (web/load_nougan_video.js).
     # Decodes with PyAV (bundled with ComfyUI).
     # Registers /nougan/load_video/plan route for frame/crop/resize planning (see _register_routes).

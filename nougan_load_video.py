@@ -355,6 +355,8 @@ def build_plan(
         "output_height": out_h,
         "output_frames": final_count,
         "output_fps": round(out_fps, 4),
+        "selected_frames": raw_count,
+        "frames_before_rule": fps_count,
         "frame_rule": frame_rule,
         "snap_from": snap_from,
     }
@@ -528,6 +530,200 @@ def _iter_source_frames(plan: dict):
                 yield upright[cy : cy + ch, cx : cx + cw]
 
 
+# ---------------------------------------------------------------------------------------------
+# Stats for nerds (the "stats" STRING output)
+# ---------------------------------------------------------------------------------------------
+def _human_bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.2f} {unit}"
+        n /= 1024.0
+
+
+def _aspect_text(w: int, h: int) -> str:
+    g = math.gcd(int(w), int(h)) or 1
+    rw, rh = w // g, h // g
+    exact = f"{rw}:{rh}, " if max(rw, rh) <= 64 else ""
+    return f"{exact}{w / max(1, h):.3f}:1"
+
+
+def _timecode(sec: float) -> str:
+    ms = int(round(sec * 1000))
+    return f"{ms // 60000:02d}:{(ms // 1000) % 60:02d}.{ms % 1000:03d}"
+
+
+def _source_details(path: str) -> list:
+    """(label, value) rows read from the container and stream headers."""
+    rows = []
+    size = os.path.getsize(path)
+    with av.open(path) as container:
+        rows.append(("file", os.path.basename(path)))
+        rows.append(("file size", _human_bytes(size)))
+        rows.append(("container", container.format.name))
+        if container.bit_rate:
+            rows.append(("total bitrate", f"{container.bit_rate / 1e6:.2f} Mbps"))
+
+        v = next((s for s in container.streams if s.type == "video"), None)
+        if v is not None:
+            cc = v.codec_context
+            profile = getattr(cc, "profile", None)
+            rows.append(("video codec", f"{cc.name} ({profile})" if profile else cc.name))
+            fmt = getattr(cc, "format", None)
+            if fmt is not None:
+                bits = fmt.components[0].bits if fmt.components else "?"
+                rows.append(("pixel format", f"{fmt.name}, {bits}-bit"))
+            if cc.bit_rate:
+                rate = f"{cc.bit_rate / 1e6:.2f} Mbps"
+                if v.average_rate and cc.width and cc.height:
+                    bpp = cc.bit_rate / (cc.width * cc.height * float(v.average_rate))
+                    rate += f" ({bpp:.3f} bits/pixel)"
+                rows.append(("video bitrate", rate))
+            if v.average_rate and v.guessed_rate:
+                avg, guess = float(v.average_rate), float(v.guessed_rate)
+                note = "  (they differ: possibly variable frame rate)" if abs(avg - guess) > 0.05 else ""
+                rows.append(("fps avg / guessed", f"{avg:.3f} / {guess:.3f}{note}"))
+            rows.append(("frame count from", "container header" if v.frames else "estimate (duration x fps)"))
+
+        a = next((s for s in container.streams if s.type == "audio"), None)
+        if a is None:
+            rows.append(("audio", "none (output is silence)"))
+        else:
+            ac = a.codec_context
+            layout = getattr(getattr(ac, "layout", None), "name", None) or "?"
+            text = f"{ac.name}, {ac.sample_rate} Hz, {layout}"
+            if ac.bit_rate:
+                text += f", {ac.bit_rate / 1000:.0f} kbps"
+            rows.append(("audio", text))
+    return rows
+
+
+def _picture_stats(batch) -> list:
+    """Luma and motion figures, computed one frame at a time to keep RAM flat."""
+    weights = torch.tensor([0.2126, 0.7152, 0.0722], dtype=batch.dtype)
+    total = 0.0
+    lo, hi = 1.0, 0.0
+    black = white = pixels = 0
+    motion = []
+    prev = None
+    for frame in batch:
+        y = frame @ weights
+        total += float(y.mean())
+        lo, hi = min(lo, float(y.min())), max(hi, float(y.max()))
+        black += int((y <= 1 / 255).sum())
+        white += int((y >= 254 / 255).sum())
+        pixels += y.numel()
+        if prev is not None:
+            motion.append(float((y - prev).abs().mean()))
+        prev = y
+    rows = [
+        ("luma mean", f"{total / len(batch) * 255:.1f} / 255"),
+        ("luma min / max", f"{lo * 255:.0f} / {hi * 255:.0f}"),
+        ("crushed / clipped", f"{black / pixels:.2%} / {white / pixels:.2%}"),
+    ]
+    if motion:
+        still = sum(1 for m in motion if m < 0.5 / 255)
+        rows.append(("motion avg / peak", f"{sum(motion) / len(motion) * 255:.2f} / {max(motion) * 255:.2f} (luma delta)"))
+        rows.append(("near-duplicate steps", f"{still} of {len(motion)}"))
+    return rows
+
+
+def build_stats(plan: dict, resize_method: str, batch, audio, decoded_count: int, seconds: float) -> str:
+    """Format everything known about this load as aligned plain text."""
+    sw, sh = plan["source_width"], plan["source_height"]
+    cw, ch = plan["crop_w"], plan["crop_h"]
+    ow, oh = plan["output_width"], plan["output_height"]
+    n, fps = plan["output_frames"], plan["output_fps"]
+    warnings = []
+
+    try:
+        source = _source_details(plan["path"])
+    except Exception as exc:  # stats must never break the load
+        source = [("details", f"unavailable ({exc})")]
+    source[2:2] = [
+        ("resolution", f"{sw}x{sh}  ({_aspect_text(sw, sh)}, {sw * sh / 1e6:.2f} MP)"),
+        ("fps / duration", f"{plan['source_fps']:g} / {_timecode(plan['source_duration'])}"),
+        ("total frames", str(plan["total_frames"])),
+        ("rotation applied", f"{plan['steps_ccw'] * 90} deg CCW"),
+    ]
+
+    expected = plan["end_frame"] - plan["start_frame"]
+    trim = [
+        ("frames used", f"{plan['start_frame']}..{plan['end_frame']} (end exclusive)"),
+        ("timecode", f"{_timecode(plan['start_sec'])} -> {_timecode(plan['end_sec'])}"),
+        ("selected by trim", str(plan["selected_frames"])),
+        ("after fps / max", str(plan["frames_before_rule"])),
+        ("frame rule", f"{plan['frame_rule']}: dropped {plan['frames_before_rule'] - n}, snap from {plan['snap_from']}"),
+        ("decoded", f"{decoded_count} (expected {expected})"),
+    ]
+    used = set(_resample_indices(decoded_count, n))
+    trim.append(("resampling", f"{n - len(used)} duplicated, {decoded_count - len(used)} skipped"))
+    if decoded_count != expected:
+        warnings.append(f"Decoded {decoded_count} frames but expected {expected}; frames were resampled to fit.")
+
+    scale_x, scale_y = ow / max(1, cw), oh / max(1, ch)
+    geometry = [
+        ("crop", f"{cw}x{ch} at x={plan['crop_x']}, y={plan['crop_y']}"),
+        ("area kept", f"{(cw * ch) / max(1, sw * sh):.1%}"),
+        ("output", f"{ow}x{oh}  ({_aspect_text(ow, oh)}, {ow * oh / 1e6:.2f} MP)"),
+        ("scale x / y", f"{scale_x:.4f} / {scale_y:.4f}"),
+        ("resize method", resize_method if (cw, ch) != (ow, oh) else "not needed"),
+    ]
+    if max(scale_x, scale_y) > 1.001:
+        warnings.append("Output is upscaled from the crop.")
+    stretch = scale_x / max(1e-9, scale_y) - 1.0
+    if abs(stretch) > 0.01:
+        warnings.append(f"Aspect ratio is distorted by {stretch:+.1%} (width vs height).")
+
+    out_sec = n / max(1e-9, fps)
+    output = [
+        ("frames / fps", f"{n} / {fps:g}"),
+        ("video duration", f"{out_sec:.3f} s"),
+        ("tensor shape", "x".join(str(d) for d in batch.shape) + "  (NHWC float32)"),
+        ("tensor RAM", _human_bytes(batch.numel() * batch.element_size())),
+        ("pixels total", f"{n * ow * oh / 1e6:.1f} MP"),
+    ]
+
+    sound = []
+    if audio is not None:
+        wav, rate = audio["waveform"], audio["sample_rate"]
+        audio_sec = wav.shape[-1] / rate
+        peak = float(wav.abs().max())
+        rms = float(wav.pow(2).mean().sqrt())
+        db = lambda x: f"{20 * math.log10(x):.1f} dBFS" if x > 0 else "-inf (silent)"
+        sound = [
+            ("samples", f"{wav.shape[-1]} x {wav.shape[1]} ch @ {rate} Hz"),
+            ("audio duration", f"{audio_sec:.3f} s"),
+            ("A/V difference", f"{(audio_sec - out_sec) * 1000:+.0f} ms"),
+            ("peak / RMS", f"{db(peak)} / {db(rms)}"),
+        ]
+        if plan["has_audio"] and abs(audio_sec - out_sec) > 0.05:
+            warnings.append("Audio and video durations differ by more than 50 ms.")
+
+    try:
+        picture = _picture_stats(batch)
+    except Exception as exc:
+        picture = [("picture", f"unavailable ({exc})")]
+
+    perf = [
+        ("decode time", f"{seconds:.2f} s"),
+        ("throughput", f"{decoded_count / max(1e-9, seconds):.1f} frames/s"),
+        ("plan id", plan["plan_id"]),
+    ]
+
+    lines = []
+    for title, rows in (("SOURCE", source), ("TRIM", trim), ("CROP / RESIZE", geometry),
+                        ("OUTPUT", output), ("AUDIO", sound), ("PICTURE", picture), ("PERFORMANCE", perf)):
+        if not rows:
+            continue
+        lines.append(f"== {title} ==")
+        lines.extend(f"{label:<22}{value}" for label, value in rows)
+        lines.append("")
+    if warnings:
+        lines.append("== WARNINGS ==")
+        lines.extend(f"! {w}" for w in warnings)
+    return "\n".join(lines).rstrip()
+
+
 def decode_plan(plan: dict, resize_method: str = "bicubic"):
     """Decode only [start_frame, end_frame), crop in source pixels, resize, and snap frame count."""
     if torch is None:
@@ -535,6 +731,7 @@ def decode_plan(plan: dict, resize_method: str = "bicubic"):
 
     out_w, out_h = plan["output_width"], plan["output_height"]
     target_count = plan["output_frames"]
+    started = time.perf_counter()
 
     decoded = []
     for cropped in _iter_source_frames(plan):
@@ -548,7 +745,9 @@ def decode_plan(plan: dict, resize_method: str = "bicubic"):
     selected = [decoded[i] for i in indices]
     batch = torch.from_numpy(np.stack(selected, axis=0)).to(torch.float32).div_(255.0)
     audio = _extract_trimmed_audio(plan["path"], plan["start_sec"], plan["end_sec"])
-    return batch, audio, int(batch.shape[0]), float(plan["output_fps"])
+    elapsed = time.perf_counter() - started
+    stats = build_stats(plan, resize_method, batch, audio, len(decoded), elapsed)
+    return batch, audio, int(batch.shape[0]), float(plan["output_fps"]), stats
 
 
 # ---------------------------------------------------------------------------------------------
@@ -687,8 +886,8 @@ class NouganLoadVideo:
             }
         }
 
-    RETURN_TYPES = ("IMAGE", "AUDIO", "INT", "FLOAT")
-    RETURN_NAMES = ("frames", "audio", "frame_count", "fps")
+    RETURN_TYPES = ("IMAGE", "AUDIO", "INT", "FLOAT", "STRING")
+    RETURN_NAMES = ("frames", "audio", "frame_count", "fps", "stats")
     FUNCTION = "load_video"
     CATEGORY = "Nougan/Video"
 
@@ -815,4 +1014,4 @@ NODE_CLASS_MAPPINGS = {
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "NouganLoadVideo": "Nougan Load Video 🎬",
-}
+}
