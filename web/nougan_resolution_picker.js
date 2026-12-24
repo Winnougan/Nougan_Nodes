@@ -1,4 +1,4 @@
-// Nougan Resolution Picker: animated ratio / megapixel preview and mode-aware widgets.
+// Nougan Resolution Picker: compact ratio / megapixel preview and mode-aware widgets.
 // The size math mirrors resolve() in resolution_picker.py (Python is what actually produces
 // the outputs). If the Python changes, change this file to match.
 import { app } from "../../scripts/app.js";
@@ -7,7 +7,6 @@ const NODE_NAME = "NouganResolutionPicker";
 const MODE_RATIO = "Ratio + Megapixels";
 const PIXELS_PER_MP = 1024 * 1024;
 const MAX_MP = 40; // hard ceiling, must match MAX_MEGAPIXELS in resolution_picker.py
-const REF_SIDE = 1024; // the dashed "1 MP" reference square
 const RATIO_RE = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)/;
 const PRESET_RE = /^\s*(\d+)\s*x\s*(\d+)/i;
 // Show the "actual ratio" note only when snapping to the grid pushes the real ratio
@@ -91,179 +90,36 @@ function nearestRatio(w, h, labels) {
 
 // ---------------------------------------------------------------- drawing
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
+// Flat preview: the frame at its true ratio, with the output size on one line underneath.
 function drawPreview(ctx, cw, ch, s) {
-  const mp = (s.w * s.h) / PIXELS_PER_MP;
-  // Colour follows megapixels on a log scale: blue (small) to pink (large, up to MAX_MP).
-  const hue = 200 + clamp(Math.log2(Math.max(mp, 0.0625) * 4) / Math.log2(MAX_MP * 4), 0, 1) * 130;
-  const tone = (light, alpha) => `hsla(${hue}, 90%, ${light}%, ${alpha})`;
-
+  const LG = window.LiteGraph || {};
+  const text = LG.WIDGET_TEXT_COLOR || "#ddd";
+  const dim = LG.WIDGET_SECONDARY_TEXT_COLOR || "#999";
   ctx.clearRect(0, 0, cw, ch);
-  ctx.save();
-  roundRect(ctx, 0.5, 0.5, cw - 1, ch - 1, 10);
-  const bg = ctx.createLinearGradient(0, 0, 0, ch);
-  bg.addColorStop(0, "#171a22");
-  bg.addColorStop(1, "#0c0e13");
-  ctx.fillStyle = bg;
+
+  const room = { w: cw - 12, h: ch - 22 };
+  const k = Math.min(room.w / s.w, room.h / s.h);
+  const w = s.w * k;
+  const h = s.h * k;
+  const x = (cw - w) / 2;
+  const y = (room.h - h) / 2 + 2;
+  ctx.fillStyle = "rgba(136,153,187,0.25)";
+  ctx.strokeStyle = "#89b";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, 4);
+  else ctx.rect(x, y, w, h);
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.08)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.clip();
-
-  ctx.fillStyle = "rgba(255,255,255,0.05)";
-  for (let x = 14; x < cw; x += 14) {
-    for (let y = 14; y < ch; y += 14) ctx.fillRect(x, y, 1, 1);
-  }
-
-  // Layout: header strip, footer strip, and a main area with room for dimension labels.
-  const area = { x: 34, y: 28, w: Math.max(40, cw - 50), h: Math.max(40, ch - 68) };
-  const k = Math.min(area.w / Math.max(s.w, REF_SIDE), area.h / Math.max(s.h, REF_SIDE));
-  const rw = s.w * k;
-  const rh = s.h * k;
-  const cx = area.x + area.w / 2;
-  const cy = area.y + area.h / 2;
-  const rx = cx - rw / 2;
-  const ry = cy - rh / 2;
-
-  // Dashed 1 MP reference square, so the megapixel size reads at a glance.
-  const side = REF_SIDE * k;
-  ctx.save();
-  ctx.setLineDash([4, 4]);
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
-  ctx.lineWidth = 1;
-  ctx.strokeRect(cx - side / 2, cy - side / 2, side, side);
-  ctx.restore();
-  ctx.fillStyle = "rgba(255,255,255,0.35)";
-  ctx.font = "600 9px ui-sans-serif, system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "top";
-  ctx.fillText("1 MP", cx - side / 2 + 4, cy - side / 2 + 3);
-
-  // Frame fill and rule-of-thirds lines.
-  const fill = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
-  fill.addColorStop(0, tone(55, 0.38));
-  fill.addColorStop(1, tone(35, 0.12));
-  ctx.fillStyle = fill;
-  ctx.fillRect(rx, ry, rw, rh);
-  ctx.strokeStyle = "rgba(255,255,255,0.12)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = 1; i <= 2; i++) {
-    ctx.moveTo(rx + (rw * i) / 3, ry);
-    ctx.lineTo(rx + (rw * i) / 3, ry + rh);
-    ctx.moveTo(rx, ry + (rh * i) / 3);
-    ctx.lineTo(rx + rw, ry + (rh * i) / 3);
-  }
   ctx.stroke();
 
-  // Pulse ring when the size changes.
-  if (s.pulse > 0.02) {
-    const grow = (1 - s.pulse) * 16;
-    ctx.strokeStyle = tone(70, s.pulse * 0.6);
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(rx - grow, ry - grow, rw + grow * 2, rh + grow * 2);
-  }
-
-  // Glowing frame edge.
-  ctx.save();
-  ctx.shadowColor = tone(60, 0.9);
-  ctx.shadowBlur = 10 + s.pulse * 18;
-  ctx.strokeStyle = tone(72, 0.95);
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(rx, ry, rw, rh);
-  ctx.restore();
-
-  // Corner ticks.
-  const tick = clamp(Math.min(rw, rh) * 0.14, 4, 12);
-  ctx.strokeStyle = "rgba(255,255,255,0.8)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const [x, y, dx, dy] of [
-    [rx, ry, 1, 1],
-    [rx + rw, ry, -1, 1],
-    [rx, ry + rh, 1, -1],
-    [rx + rw, ry + rh, -1, -1],
-  ]) {
-    ctx.moveTo(x + dx * tick, y);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x, y + dy * tick);
-  }
-  ctx.stroke();
-
-  // Ratio text inside the frame.
-  ctx.fillStyle = "rgba(255,255,255,0.92)";
-  ctx.font = `700 ${clamp(Math.min(rw, rh) * 0.3, 11, 28)}px ui-sans-serif, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(s.ratio, cx, cy);
-  // When the grid cannot hit the ratio exactly, say how far off the real size is.
-  if (s.note && rh > 70) {
-    ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillStyle = "rgba(255,200,100,0.95)";
-    ctx.fillText(s.note, cx, cy + clamp(Math.min(rw, rh) * 0.3, 11, 28) * 0.8 + 4);
-  }
-
-  // Dimension lines: width under the frame, height on its left.
-  const dw = Math.round(s.w);
-  const dh = Math.round(s.h);
-  ctx.strokeStyle = "rgba(255,255,255,0.4)";
-  ctx.fillStyle = "rgba(255,255,255,0.7)";
-  ctx.lineWidth = 1;
-  ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
-  ctx.beginPath();
-  ctx.moveTo(rx, ry + rh + 7);
-  ctx.lineTo(rx + rw, ry + rh + 7);
-  ctx.moveTo(rx, ry + rh + 4);
-  ctx.lineTo(rx, ry + rh + 10);
-  ctx.moveTo(rx + rw, ry + rh + 4);
-  ctx.lineTo(rx + rw, ry + rh + 10);
-  ctx.moveTo(rx - 7, ry);
-  ctx.lineTo(rx - 7, ry + rh);
-  ctx.moveTo(rx - 10, ry);
-  ctx.lineTo(rx - 4, ry);
-  ctx.moveTo(rx - 10, ry + rh);
-  ctx.lineTo(rx - 4, ry + rh);
-  ctx.stroke();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText(String(dw), cx, ry + rh + 12);
-  ctx.save();
-  ctx.translate(rx - 12, cy);
-  ctx.rotate(-Math.PI / 2);
-  ctx.textBaseline = "bottom";
-  ctx.fillText(String(dh), 0, 0);
-  ctx.restore();
-
-  // Header and footer.
-  const orient = Math.abs(s.tw - s.th) < 1 ? "SQUARE" : s.tw > s.th ? "LANDSCAPE" : "PORTRAIT";
-  ctx.font = "700 10px ui-sans-serif, system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.fillStyle = tone(70, 1);
-  ctx.beginPath();
-  ctx.arc(14, 14, 3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.65)";
-  ctx.fillText(orient, 24, 14);
-  ctx.textAlign = "right";
-  ctx.fillStyle = tone(75, 1);
-  ctx.fillText(`${mp.toFixed(2)} MP`, cw - 12, 14);
-  ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  ctx.font = "700 12px ui-sans-serif, system-ui, sans-serif";
-  ctx.fillText(`${dw} \u00d7 ${dh} px`, cw / 2, ch - 12);
-
-  ctx.restore();
+  ctx.font = "12px Arial, sans-serif";
+  ctx.fillStyle = text;
+  ctx.fillText(s.note && h > 40 ? `${s.ratio} (${s.note})` : s.ratio, cw / 2, y + h / 2);
+  ctx.fillStyle = dim;
+  const mp = (s.w * s.h) / PIXELS_PER_MP;
+  ctx.fillText(`${Math.round(s.w)} \u00d7 ${Math.round(s.h)} \u00b7 ${mp.toFixed(2)} MP`, cw / 2, ch - 8);
 }
 
 // ---------------------------------------------------------------- node glue
@@ -340,9 +196,9 @@ function setupNode(node) {
   const preview = node.addDOMWidget("ratio_preview", "ratio_preview", wrap, {
     serialize: false,
     hideOnZoom: false,
-    getMinHeight: () => 190,
+    getMinHeight: () => 110,
   });
-  preview.computeSize = (width) => [width, 200];
+  preview.computeSize = (width) => [width, 120];
 
   const s = { w: 0, h: 0, tw: 0, th: 0, ratio: "", note: "", pulse: 0, raf: 0, ready: false, sig: "" };
   let cw = 0;
@@ -443,7 +299,7 @@ function setupNode(node) {
     if (onRemoved) onRemoved.apply(this, arguments);
   };
 
-  node.setSize([Math.max(node.size[0], 340), node.size[1]]);
+  node.setSize([Math.max(node.size[0], 260), node.size[1]]);
   sync(true);
 }
 

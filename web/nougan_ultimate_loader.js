@@ -1,40 +1,35 @@
 // nougan_ultimate_loader.js — DOM frontend for the Nougan Ultimate Model Loader.
-// The whole control surface is ONE litegraph DOM widget: the frontend positions, zooms
-// and sizes the node around it (no overlay drift, no dead space). Sections are boxed,
-// renamable and drag-reorderable; dropdowns are type-to-search; status strip is WebGPU
-// with a 2D fallback. No left sockets by default — right-click -> "Promote to input"
-// (widget -> socket) or "Attach object input 🔌" (MODEL / CLIP / VAE overrides).
+// A compact control surface in the style of rgthree: one pill per model / encoder / VAE,
+// a chip grid for the backends, ComfyUI theme colours, no panels or headers.
+//
+//  • row: toggle · name · type-to-search file · ⋯ or right-click for format / type / device
+//    (non-default settings show as small tags on the row)
+//  • node menu: "Promote to input" and "Attach object input", as before
+//
+// Widgets and their order are unchanged, so nougan_ultimate_loader.py and saved workflows
+// keep working. The heading_* and section_order widgets are still there, just hidden.
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-12-03a";
+const BUILD = "2026-12-23a";
 const NODE_ID = "NouganUltimateModelLoader";
 const CONVERTED = "converted-widget"; // core widgetInputs marker — conversions serialize/restore like core's own
+const MIN_NODE_WIDTH = 280;
 
-// Below the natural width, scale the complete control surface instead of narrowing
-// individual rows. At 75% the node stops shrinking, so labels and values never get
-// clipped by an arbitrarily small resize. Height follows the scaled content.
-const NATURAL_PANEL_WIDTH = 320;
-const MIN_PANEL_SCALE = 0.75;
-const MIN_NODE_WIDTH = Math.round(NATURAL_PANEL_WIDTH * MIN_PANEL_SCALE);
-const COLLAPSED_PROPERTY = "nguml_collapsed";
-
-// section key -> heading widget + member widgets, in default order
-const SECTIONS = [
-    { key: "model",  heading: "heading_model",  widgets: ["model_enabled", "model_name", "quant_format", "model_type"] },
-    { key: "engine", heading: "heading_engine", widgets: ["kitchen", "sage2", "sage3", "triton", "flash2", "pytorch", "sparse", "vsa"] },
-    { key: "clips",  heading: "heading_clips",  widgets: ["clip1_enabled", "clip1_name", "clip1_type", "clip1_device", "clip2_enabled", "clip2_name", "clip2_type", "clip2_device"] },
-    { key: "vaes",   heading: "heading_vaes",   widgets: ["vae_enabled", "vae_name", "audio_vae_enabled", "audio_vae_name"] },
+// one pill per loaded object: [toggle knob, label, file widget, [[setting, default], ...]]
+const ROWS = [
+    ["model_enabled", "Model", "model_name", [["quant_format", "auto"], ["model_type", "default"]]],
+    ["clip1_enabled", "CLIP", "clip1_name", [["clip1_type", "auto"], ["clip1_device", "default"]]],
+    ["clip2_enabled", "CLIP 2", "clip2_name", [["clip2_type", "auto"], ["clip2_device", "default"]]],
+    ["vae_enabled", "VAE", "vae_name", []],
+    ["audio_vae_enabled", "Audio", "audio_vae_name", []],
 ];
-
-// on/off knob -> the rows it switches. Off = dimmed here, skipped by the backend.
-const KNOBS = {
-    model_enabled:     ["model_name", "quant_format"],
-    clip1_enabled:     ["clip1_name", "clip1_type", "clip1_device"],
-    clip2_enabled:     ["clip2_name", "clip2_type", "clip2_device"],
-    vae_enabled:       ["vae_name"],
-    audio_vae_enabled: ["audio_vae_name"],
-};
+const BACKENDS = [
+    ["kitchen", "kitchen"], ["sage2", "sage 2"], ["sage3", "sage 3"], ["triton", "triton"],
+    ["flash2", "flash 2"], ["pytorch", "pytorch"], ["sparse", "sparse"], ["vsa", "vsa"],
+];
+const PARAMS = [...ROWS.flatMap(([k, , f, x]) => [k, f, ...x.map(e => e[0])]), ...BACKENDS.map(b => b[0])];
+const HIDDEN_WIDGETS = [...PARAMS, "heading_model", "heading_engine", "heading_clips", "heading_vaes", "section_order"];
 
 // object-level override sockets: name -> type + the rows they drive (input > toggle > widget)
 const OBJECT_INPUTS = [
@@ -45,63 +40,48 @@ const OBJECT_INPUTS = [
     { name: "audio_vae_in", type: "VAE",   label: "Audio VAE ← external", rows: ["audio_vae_enabled", "audio_vae_name"] },
 ];
 
-const HIDDEN_ALWAYS = ["section_order"];
-const ORDER_WIDGET = "section_order";
 const PANEL_WIDGET = "nguml_panel";
 // true  = the five object sockets (model_in, clip1_in, ...) are ALWAYS present on the node, so a
 //         subgraph input can be dragged straight onto them. false = old "hidden until attached" look.
 const ALWAYS_SHOW_OBJECT_INPUTS = true;
 
 const CSS = `
-.nguml-panel{width:100%;box-sizing:border-box;overflow:visible;pointer-events:auto;}
-.nguml-inner{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;
-  padding:4px 8px 6px;font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;overflow:visible;
-  pointer-events:auto;transform-origin:top left;}
-/* core's dom-widget wrapper assigns a fixed pixel height; never let flexbox squash the
-   sections to fit it — height is always derived from content (scrollHeight) */
+.nguml-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
+  padding:2px 6px 4px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);pointer-events:auto;user-select:none;}
+.nguml-inner *{box-sizing:border-box;}
 .nguml-inner>*{flex-shrink:0;}
-.nguml-strip{display:flex;align-items:center;gap:8px;height:22px;}
-.nguml-strip canvas{flex:0 0 64px;height:14px;border-radius:4px;background:#222;}
-.nguml-status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9aa3b2;font-size:11px;}
-.nguml-section{border:1px solid #3a3a46;border-radius:6px;background:rgba(255,255,255,.02);overflow:hidden;}
-.nguml-sec-head{display:flex;align-items:center;gap:6px;padding:4px 6px;
-  background:rgba(255,255,255,.045);border-bottom:1px solid #3a3a46;}
-.nguml-grip{cursor:grab;color:#6b7280;user-select:none;padding:0 2px;}
-.nguml-grip:active{cursor:grabbing;}
-.nguml-sec-title{flex:1;background:transparent;border:none;outline:none;color:#e8b4ff;
-  font-weight:600;font-size:12px;padding:1px 2px;border-radius:3px;min-width:0;}
-.nguml-sec-title:focus{background:rgba(255,255,255,.07);}
-.nguml-chev{cursor:pointer;color:#6b7280;user-select:none;width:14px;text-align:center;}
-.nguml-sec-body{display:flex;flex-direction:column;gap:4px;padding:6px;}
-.nguml-sec-body.nguml-collapsed{display:none;}
-.nguml-row{display:flex;align-items:center;gap:8px;min-height:22px;}
-.nguml-label{flex:0 0 104px;color:#9aa3b2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.nguml-row input.nguml-combo{flex:1;min-width:0;background:#1b1b23;color:#dfe3ea;border:1px solid #444;
-  border-radius:4px;padding:2px 6px;font-size:12px;outline:none;}
-.nguml-row input.nguml-combo:focus{border-color:#7c3aed;}
-.nguml-switch{margin-left:auto;position:relative;width:34px;height:18px;border-radius:9px;
-  background:#3a3a46;cursor:pointer;transition:background .15s;flex:0 0 auto;}
-.nguml-switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;
-  border-radius:50%;background:#aab;transition:transform .15s, background .15s;}
-.nguml-switch.on{background:#7c3aed;}
-.nguml-switch.on::after{transform:translateX(16px);background:#fff;}
-.nguml-switch-label{color:#c9ced8;}
-.nguml-drop-hint{outline:1px dashed #7c3aed;outline-offset:-1px;}
-.nguml-row.nguml-off{opacity:.4;}
-.nguml-row.nguml-wired{opacity:.45;}
-.nguml-row.nguml-wired input,.nguml-row.nguml-wired .nguml-switch{pointer-events:none;}
-.nguml-row.nguml-wired .nguml-label::after{content:" ⚡";color:#7c3aed;}
-.nguml-row.nguml-ext{opacity:.55;}
-.nguml-row.nguml-ext input,.nguml-row.nguml-ext .nguml-switch{pointer-events:none;}
-.nguml-row.nguml-ext .nguml-label::after{content:" 🔌";color:#22d3ee;}
+.nguml-row{display:flex;align-items:center;gap:6px;height:22px;padding:0 6px 0 4px;}
+.nguml-row,.nguml-chip{background:var(--nz-bg,#222);border:1px solid var(--nz-line,#666);border-radius:11px;}
+.nguml-label{flex:0 0 40px;color:var(--nz-dim,#999);white-space:nowrap;}
+.nguml-inner input.nguml-combo{flex:1;width:100%;min-width:0;height:20px;padding:0;background:transparent;
+  color:inherit;border:0;outline:none;font:inherit;text-overflow:ellipsis;cursor:pointer;}
+.nguml-inner input.nguml-combo:focus{cursor:text;user-select:text;}
+.nguml-tag{flex:none;max-width:72px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  font-size:10px;line-height:14px;padding:0 5px;border-radius:7px;background:rgba(136,153,187,.25);cursor:pointer;}
+.nguml-more{flex:none;width:12px;text-align:center;cursor:pointer;color:var(--nz-dim,#999);}
+.nguml-switch{position:relative;flex:none;width:22px;height:12px;border-radius:6px;cursor:pointer;
+  background:rgba(255,255,255,.12);}
+.nguml-switch::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:#888;}
+.nguml-switch.on::after{left:11px;background:#89b;}
+.nguml-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin:2px 0;}
+.nguml-chip{height:20px;line-height:18px;text-align:center;white-space:nowrap;overflow:hidden;
+  cursor:pointer;color:var(--nz-dim,#999);}
+.nguml-chip.on{color:var(--nz-text,#fff);border-color:#89b;background:rgba(136,153,187,.3);}
+.nguml-row.nguml-off>.nguml-label,.nguml-row.nguml-off>span:not(.nguml-switch){opacity:.4;}
+.nguml-row.nguml-locked{opacity:.55;}
+.nguml-row.nguml-locked input,.nguml-row.nguml-locked .nguml-switch,.nguml-chip.wired{pointer-events:none;}
+.nguml-chip.wired{opacity:.45;}
+.nguml-status{font-size:10px;line-height:14px;text-align:center;color:var(--nz-dim,#999);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nguml-status:empty{display:none;}
 /* custom dropdown — body-appended so no widget wrapper can clip it */
 .nguml-droplist{position:fixed;z-index:100000;background:#1b1b23;border:1px solid #444;
   border-radius:6px;max-height:240px;overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.55);
   font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;}
 .nguml-opt{padding:4px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;max-width:460px;}
-.nguml-opt:hover,.nguml-opt.hi{background:rgba(124,58,237,.25);}
-.nguml-opt.sel{color:#e8b4ff;}
+.nguml-opt:hover,.nguml-opt.hi{background:rgba(136,153,187,.25);}
+.nguml-opt.sel{color:#bcd;}
 .nguml-opt-more{color:#6b7280;cursor:default;}
 `;
 
@@ -113,69 +93,14 @@ function injectCss() {
     document.head.appendChild(st);
 }
 
-// ── WebGPU status canvas (2D fallback) ────────────────────────────────────────
-async function startStrip(canvas) {
-    const w = canvas.width = 128, h = canvas.height = 28;
-    if (navigator.gpu) {
-        try {
-            const adapter = await navigator.gpu.requestAdapter({ powerPreference: "low-power" });
-            if (adapter) {
-                const device = await adapter.requestDevice();
-                const ctx = canvas.getContext("webgpu");
-                if (ctx) {
-                    const format = navigator.gpu.getPreferredCanvasFormat();
-                    ctx.configure({ device, format, alphaMode: "opaque" });
-                    let raf, t0 = performance.now();
-                    const frame = () => {
-                        if (!canvas.isConnected) return;   // panel gone -> stop the loop
-                        if (document.hidden) { raf = requestAnimationFrame(frame); return; }
-                        const t = (performance.now() - t0) / 1000;
-                        const enc = device.createCommandEncoder();
-                        const pass = enc.beginRenderPass({
-                            colorAttachments: [{
-                                view: ctx.getCurrentTexture().createView(),
-                                loadOp: "clear",
-                                clearValue: { r: .30 + .18 * Math.sin(t * 1.4), g: .12, b: .48 + .12 * Math.sin(t * .9 + 1), a: 1 },
-                                storeOp: "store",
-                            }],
-                        });
-                        pass.end();
-                        device.queue.submit([enc.finish()]);
-                        raf = requestAnimationFrame(frame);
-                    };
-                    frame();
-                    return () => cancelAnimationFrame(raf);
-                }
-            }
-        } catch (_) { /* fall through to 2D */ }
-    }
-    const c2 = canvas.getContext("2d");
-    if (!c2) return () => {};
-    let raf;
-    const frame = () => {
-        if (!canvas.isConnected) return;
-        if (!document.hidden) {
-            const t = performance.now() / 1000;
-            const g = c2.createLinearGradient(0, 0, w, 0);
-            g.addColorStop(0, `hsl(${(t * 40) % 360},70%,45%)`);
-            g.addColorStop(1, `hsl(${(t * 40 + 80) % 360},70%,40%)`);
-            c2.fillStyle = g; c2.fillRect(0, 0, w, h);
-        }
-        raf = requestAnimationFrame(frame);
-    };
-    frame();
-    return () => cancelAnimationFrame(raf);
-}
-
 // ── helpers ───────────────────────────────────────────────────────────────────
 function wByName(node, name) {
     return node.widgets?.find(w => w.name === name);
 }
 
 function hideDataWidgets(node) {
-    const names = new Set([...HIDDEN_ALWAYS, ...SECTIONS.flatMap(s => [s.heading, ...s.widgets])]);
     for (const w of node.widgets || []) {
-        if (names.has(w.name)) { w.hidden = true; w.computeSize = () => [0, -4]; }
+        if (HIDDEN_WIDGETS.includes(w.name)) { w.hidden = true; w.computeSize = () => [0, -4]; }
     }
 }
 
@@ -388,53 +313,6 @@ function makeCombo(node, widget, onChanged) {
     return wrap;
 }
 
-function makeControl(node, widget, onChanged) {
-    const row = document.createElement("div");
-    row.className = "nguml-row";
-    const label = document.createElement("div");
-    label.className = "nguml-label";
-    label.textContent = niceLabel(widget.name);
-    row.appendChild(label);
-    let ctl;
-    if (widget.type === "toggle" || typeof widget.value === "boolean") {
-        ctl = document.createElement("span");
-        ctl.style.cssText = "flex:1;display:flex;align-items:center;gap:8px;";
-        const sub = document.createElement("span");
-        sub.className = "nguml-switch-label";
-        sub.textContent = widget.options?.label_on || "";
-        const sw = document.createElement("div");
-        sw.className = "nguml-switch" + (widget.value ? " on" : "");
-        sw.title = widget.tooltip || widget.options?.tooltip || "";
-        sw.onclick = () => {
-            widget.value = !widget.value;
-            widget.callback?.(widget.value);
-            sw.classList.toggle("on", !!widget.value);
-            onChanged();
-        };
-        ctl.appendChild(sub);
-        ctl.appendChild(sw);
-        ctl.sync = () => sw.classList.toggle("on", !!widget.value);
-        ctl.pull = ctl.sync;
-    } else {
-        ctl = makeCombo(node, widget, onChanged);
-    }
-    row.appendChild(ctl);
-    row._ngWidget = widget;
-    row._ngWired = null;
-    row.sync = () => {
-        const wired = isWidgetWired(node, widget);
-        if (wired !== row._ngWired) {
-            row._ngWired = wired;
-            row.classList.toggle("nguml-wired", wired);
-            row.title = wired ? "driven by an input socket — right-click the node to un-convert" : "";
-        }
-        ctl.sync?.();
-    };
-    row.pull = () => ctl.pull?.();
-    row.sync();
-    return row;
-}
-
 // widget -> real input socket, using core's converted-widget protocol so it
 // serializes into the workflow and restores on load like core's own conversion.
 function convertWidgetToInput(node, widget) {
@@ -449,182 +327,166 @@ function convertWidgetToInput(node, widget) {
     node.setDirtyCanvas(true, true);
 }
 
-// Scale the whole control surface around its top-left corner. Keeping the layout
-// at its natural width while small preserves the same text fit at every scale.
-function scalePanel(node, panel, inner) {
-    const w = Math.max(MIN_NODE_WIDTH, node.size[0]);
-    const scale = Math.max(MIN_PANEL_SCALE, Math.min(1, w / NATURAL_PANEL_WIDTH));
-    // LiteGraph can inset a DOM widget from the node edges. Measure the real
-    // content box; using node.size[0] here would push the scaled panel rightward.
-    const measuredWidth = panel.clientWidth;
-    if (measuredWidth > 0) panel._ngumlContentWidth = measuredWidth;
-    const contentWidth = measuredWidth || panel._ngumlContentWidth || Math.max(1, w - 20);
-    inner.style.width = `${contentWidth / scale}px`;
-    inner.style.transform = `scale(${scale})`;
-    return scale;
-}
-
-// Node height = title + slots + SCALED panel height. The guard prevents the
-// setSize -> onResize -> syncHeight path from recursing during a manual resize.
 function syncHeight(node) {
     const st = node._nguml;
     if (!st || !node.graph || st.syncing) return;
     st.syncing = true;
     try {
         const w = Math.max(MIN_NODE_WIDTH, node.size[0]);
-        scalePanel(node, st.panel, st.inner);
         const h = node.computeSize()[1];
-        if (Math.abs(node.size[1] - h) > 1 || node.size[0] !== w) {
-            node.setSize([w, h]);
-        }
+        if (Math.abs(node.size[1] - h) > 1 || node.size[0] !== w) node.setSize([w, h]);
         node.setDirtyCanvas(true, true);
     } finally {
         st.syncing = false;
     }
 }
 
+const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+};
+
+function setValue(node, widget, value) {
+    widget.value = value;
+    widget.callback?.(value);
+    node._nguml?.refresh();
+    node.setDirtyCanvas(true, true);
+}
+
+// right-click / ⋯ on a row: the settings that don't need to be on screen all the time
+function rowMenu(node, title, settings, locked, ev) {
+    const LG = window.LiteGraph;
+    if (!LG?.ContextMenu) return;
+    new LG.ContextMenu(settings.map(([name]) => {
+        const w = wByName(node, name);
+        if (!w) return null;
+        const off = isWidgetWired(node, w) || (locked && name !== "model_type");
+        return {
+            content: `${niceLabel(name)}: ${off && isWidgetWired(node, w) ? "⚡ input" : w.value}`,
+            disabled: off,
+            has_submenu: !off,
+            callback: (_v, _o, e, menu) => {
+                new LG.ContextMenu(comboValues(w).map(String), {
+                    event: e, parentMenu: menu, callback: (v) => setValue(node, w, v),
+                });
+                return true;
+            },
+        };
+    }), { event: ev, title });
+}
+
 // ── main build ────────────────────────────────────────────────────────────────
 function buildDom(node) {
     teardownDom(node);
     injectCss();
-    // The outer element stays under the frontend's control; only this inner child
-    // is scaled, so our transform cannot fight the frontend's positioning transform.
-    const panel = document.createElement("div");
-    panel.className = "nguml-panel";
-    guardPanel(panel);
-    const inner = document.createElement("div");
-    inner.className = "nguml-inner";
-    panel.appendChild(inner);
-    // one-time probe: if this never logs on click, events aren't reaching the panel at all
-    inner.addEventListener("pointerdown", () => console.debug("[Nougan.UML] panel pointer ok"), { once: true });
+    const inner = el("div", "nguml-inner");
+    guardPanel(inner);
 
-    // status strip (WebGPU canvas + text)
-    const strip = document.createElement("div");
-    strip.className = "nguml-strip";
-    const gpuCanvas = document.createElement("canvas");
-    const status = document.createElement("div");
-    status.className = "nguml-status";
-    status.textContent = node._ngumlStatus || "ready — queue a prompt to load";
-    strip.appendChild(gpuCanvas);
-    strip.appendChild(status);
-    inner.appendChild(strip);
-    let stripStop = null, stripDead = false;
-    startStrip(gpuCanvas).then((fn) => { if (stripDead) fn?.(); else stripStop = fn; });
-
-    // sections in saved order
-    const orderW = wByName(node, ORDER_WIDGET);
-    let order = (orderW?.value || "").split(",").map(s => s.trim()).filter(Boolean);
-    const known = new Set(SECTIONS.map(s => s.key));
-    order = [...order.filter(k => known.has(k)), ...SECTIONS.map(s => s.key).filter(k => !order.includes(k))];
-    const onChanged = () => { node.setDirtyCanvas(true, true); };
-
-    for (const key of order) {
-        const spec = SECTIONS.find(s => s.key === key);
-        if (!spec) continue;
-        const sec = document.createElement("div");
-        sec.className = "nguml-section";
-        sec.dataset.key = key;
-        const head = document.createElement("div");
-        head.className = "nguml-sec-head";
-        const grip = document.createElement("span");
-        grip.className = "nguml-grip";
-        grip.textContent = "⠿";
-        grip.title = "drag to reorder sections";
-        const title = document.createElement("input");
-        title.className = "nguml-sec-title";
-        const hw = wByName(node, spec.heading);
-        title.value = hw?.value ?? key;
-        title.spellcheck = false;
-        title.title = "click to rename this heading";
-        guardTextInput(title);
-        title.addEventListener("input", () => { if (hw) { hw.value = title.value; hw.callback?.(hw.value); } node.setDirtyCanvas(true, true); });
-        const chev = document.createElement("span");
-        chev.className = "nguml-chev";
-        chev.textContent = "▾";
-        head.appendChild(grip);
-        head.appendChild(title);
-        head.appendChild(chev);
-        const body = document.createElement("div");
-        body.className = "nguml-sec-body";
-        const initiallyCollapsed = !!node.properties?.[COLLAPSED_PROPERTY]?.[key];
-        body.classList.toggle("nguml-collapsed", initiallyCollapsed);
-        chev.textContent = initiallyCollapsed ? "▸" : "▾";
-        for (const wn of spec.widgets) {
-            const w = wByName(node, wn);
-            if (!w) continue;
-            body.appendChild(makeControl(node, w, onChanged));
-        }
-        chev.onclick = () => {
-            const collapsed = body.classList.toggle("nguml-collapsed");
-            chev.textContent = collapsed ? "▸" : "▾";
-            // Node properties survive rebuilds, resizes and workflow serialization.
-            node.properties ||= {};
-            node.properties[COLLAPSED_PROPERTY] = {
-                ...(node.properties[COLLAPSED_PROPERTY] || {}),
-                [key]: collapsed,
-            };
-            syncHeight(node);
-        };
-        // drag to reorder
-        grip.addEventListener("pointerdown", (e) => {
-            e.preventDefault(); e.stopPropagation();
-            grip.setPointerCapture(e.pointerId);
-            const onMove = (ev) => {
-                const y = ev.clientY;
-                for (const s of inner.querySelectorAll(".nguml-section")) {
-                    s.classList.remove("nguml-drop-hint");
-                    const r = s.getBoundingClientRect();
-                    if (s !== sec && y > r.top && y < r.bottom) s.classList.add("nguml-drop-hint");
-                }
-            };
-            const onUp = (ev) => {
-                grip.removeEventListener("pointermove", onMove);
-                grip.removeEventListener("pointerup", onUp);
-                let target = null;
-                for (const s of inner.querySelectorAll(".nguml-section")) {
-                    const r = s.getBoundingClientRect();
-                    if (s !== sec && ev.clientY > r.top && ev.clientY < r.bottom) target = s;
-                    s.classList.remove("nguml-drop-hint");
-                }
-                if (target) {
-                    const before = ev.clientY < target.getBoundingClientRect().top + target.offsetHeight / 2;
-                    inner.insertBefore(sec, before ? target : target.nextSibling);
-                    const newOrder = [...inner.querySelectorAll(".nguml-section")].map(s => s.dataset.key);
-                    if (orderW) orderW.value = newOrder.join(",");
-                    node.setDirtyCanvas(true, true);
-                    syncHeight(node);
-                }
-            };
-            grip.addEventListener("pointermove", onMove);
-            grip.addEventListener("pointerup", onUp);
-        });
-        sec.appendChild(head);
-        sec.appendChild(body);
-        inner.appendChild(sec);
+    // follow the active ComfyUI theme
+    const LG = window.LiteGraph || {};
+    for (const [v, c] of [["--nz-bg", LG.WIDGET_BGCOLOR], ["--nz-line", LG.WIDGET_OUTLINE_COLOR],
+        ["--nz-text", LG.WIDGET_TEXT_COLOR], ["--nz-dim", LG.WIDGET_SECONDARY_TEXT_COLOR]]) {
+        if (c) inner.style.setProperty(v, c);
     }
 
-    // register as a real DOM widget — the frontend positions/zooms/clips it and
-    // the node's height falls out of computeSize(), so no gap is possible.
-    const dw = node.addDOMWidget(PANEL_WIDGET, "nguml-panel", panel, { hideOnZoom: false });
+    const updaters = [];
+
+    function addRow([knobName, label, fileName, settings]) {
+        const knob = wByName(node, knobName), file = wByName(node, fileName);
+        if (!knob || !file) return;
+        const row = el("div", "nguml-row");
+        const sw = el("div", "nguml-switch");
+        sw.title = knob.tooltip || knob.options?.tooltip || "";
+        sw.onclick = () => setValue(node, knob, !knob.value);
+        const combo = makeCombo(node, file, () => node.setDirtyCanvas(true, true));
+        const tags = el("span");
+        tags.style.cssText = "display:flex;gap:3px;";
+        row.append(sw, el("span", "nguml-label", label), combo, tags);
+
+        let locked = false;
+        const open = (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(node, label, settings, locked, e); };
+        if (settings.length) {
+            const more = el("span", "nguml-more", "⋯");
+            more.title = settings.map(([n]) => niceLabel(n)).join(" · ");
+            more.onclick = open;
+            row.addEventListener("contextmenu", open);
+            row.appendChild(more);
+        }
+        inner.appendChild(row);
+
+        let sig = null;
+        updaters.push(() => {
+            const external = OBJECT_INPUTS.some(s => s.rows.includes(fileName) && isExtLinked(node, s.name));
+            const wired = isWidgetWired(node, file);
+            locked = external;
+            sw.classList.toggle("on", !!knob.value);
+            row.classList.toggle("nguml-off", !external && knob.value === false);
+            row.classList.toggle("nguml-locked", external || wired);
+            row.title = external ? "Using the connected input" : wired ? "Driven by an input socket" : "";
+            combo.pull();
+            if (external || wired) combo.firstChild.value = external ? "← external" : "⚡ input";
+            else if (combo.firstChild.value === "← external" || combo.firstChild.value === "⚡ input") combo.sync();
+
+            const shown = settings.map(([n, def]) => {
+                const w = wByName(node, n);
+                if (!w) return null;
+                if (isWidgetWired(node, w)) return [n, "⚡"];
+                return String(w.value) !== def ? [n, String(w.value)] : null;
+            }).filter(Boolean);
+            if (JSON.stringify(shown) !== sig) {
+                sig = JSON.stringify(shown);
+                tags.textContent = "";
+                for (const [n, v] of shown) {
+                    const t = el("span", "nguml-tag", v);
+                    t.title = `${niceLabel(n)}: ${v}`;
+                    t.onclick = open;
+                    tags.appendChild(t);
+                }
+            }
+        });
+    }
+
+    addRow(ROWS[0]);
+
+    const grid = el("div", "nguml-grid");
+    for (const [name, label] of BACKENDS) {
+        const w = wByName(node, name);
+        if (!w) continue;
+        const chip = el("div", "nguml-chip", label);
+        chip.title = w.tooltip || w.options?.tooltip || niceLabel(name);
+        chip.onclick = () => setValue(node, w, !w.value);
+        grid.appendChild(chip);
+        updaters.push(() => {
+            const wired = isWidgetWired(node, w);
+            chip.classList.toggle("on", !wired && !!w.value);
+            chip.classList.toggle("wired", wired);
+        });
+    }
+    inner.appendChild(grid);
+
+    ROWS.slice(1).forEach(addRow);
+
+    const status = el("div", "nguml-status", node._ngumlStatus || "");
+    status.title = status.textContent;
+    inner.appendChild(status);
+
+    const dw = node.addDOMWidget(PANEL_WIDGET, "nguml-panel", inner, { hideOnZoom: false });
     dw.serializeValue = () => undefined; // nothing to save; data lives in the hidden widgets
     // core hides off-graph widgets with display:none, which zeroes scrollHeight —
-    // cache the last real UNSCALED content height so the node can't collapse while hidden.
+    // cache the last real height so the node can't collapse while hidden.
     let lastH = 0;
     dw.computeSize = () => {
-        const scale = scalePanel(node, panel, inner);
         const sh = inner.scrollHeight;
         if (sh > 4) lastH = sh;
-        const h = Math.max(60, (lastH || sh || 50) * scale + 10);
-        panel.style.height = `${h}px`;
-        return [Math.max(MIN_NODE_WIDTH, node.size[0]), h];
+        return [Math.max(MIN_NODE_WIDTH, node.size[0]), Math.max(30, (lastH || sh) + 6)];
     };
     const ro = new ResizeObserver(() => { if (inner.scrollHeight > 4) syncHeight(node); });
-    ro.observe(panel);
     ro.observe(inner);
-    node._nguml = {
-        panel, inner, status, dw, ro, syncing: false,
-        stopStrip: () => { stripDead = true; stripStop?.(); },
-    };
+    const refresh = () => updaters.forEach(f => f());
+    node._nguml = { inner, status, dw, ro, refresh, syncing: false };
+    refresh();
     syncHeight(node);
 }
 
@@ -632,7 +494,6 @@ function teardownDom(node) {
     const st = node._nguml;
     if (!st) return;
     try { st.ro?.disconnect(); } catch { }
-    try { st.stopStrip?.(); } catch { }
     closeDroplist();
     if (st.dw && node.widgets) {
         // onRemove unregisters the widget from the frontend's dom-widget store —
@@ -641,7 +502,7 @@ function teardownDom(node) {
         const i = node.widgets.indexOf(st.dw);
         if (i >= 0) node.widgets.splice(i, 1);
     }
-    (st.panel || st.inner).remove();
+    st.inner.remove();
     node._nguml = null;
 }
 
@@ -670,12 +531,7 @@ app.registerExtension({
             hideDataWidgets(this);
             pruneObjectInputs(this);   // after links are restored — wired sockets survive
             ensureObjectInputs(this);
-            requestAnimationFrame(() => {
-                buildDom(this);
-                for (const row of this._nguml?.inner.querySelectorAll(".nguml-row") || []) row.sync?.();
-                const st = this._nguml;
-                if (st && this._ngumlStatus) st.status.textContent = this._ngumlStatus;
-            });
+            requestAnimationFrame(() => buildDom(this));
         };
 
         const onRemoved = nodeType.prototype.onRemoved;
@@ -684,40 +540,18 @@ app.registerExtension({
             onRemoved?.apply(this, arguments);
         };
 
-        // User-resizable down to the 75% scale floor. Recompute immediately rather
-        // than waiting for ResizeObserver: below natural width the inner layout stays
-        // 320px wide, so only its transform changes and no observer callback fires.
         const onResize = nodeType.prototype.onResize;
         nodeType.prototype.onResize = function (size) {
             if (size[0] < MIN_NODE_WIDTH) size[0] = MIN_NODE_WIDTH;
             onResize?.apply(this, [size]);
-            if (this._nguml && !this._nguml.syncing) syncHeight(this);
         };
 
-        // cheap per-frame sync: wire/un-wire + external-override state, plus values
-        // changed from outside (Live Panel edits, undo, workflow restore) flow back
-        // into the controls
+        // cheap per-frame sync: wiring, external overrides and values changed from
+        // outside (Live Panel, undo, workflow restore) flow back into the panel
         const onDrawBackground = nodeType.prototype.onDrawBackground;
-        nodeType.prototype.onDrawBackground = function (ctx) {
+        nodeType.prototype.onDrawBackground = function () {
             onDrawBackground?.apply(this, arguments);
-            const st = this._nguml;
-            if (!st) return;
-            const off = new Set();
-            for (const [knob, deps] of Object.entries(KNOBS)) {
-                if (wByName(this, knob)?.value === false) deps.forEach(d => off.add(d));
-            }
-            const ext = new Set();
-            for (const spec of OBJECT_INPUTS) {
-                if (isExtLinked(this, spec.name)) spec.rows.forEach(r => ext.add(r));
-            }
-            for (const row of st.inner.querySelectorAll(".nguml-row")) {
-                const w = row._ngWidget;
-                if (!w) continue;
-                row.classList.toggle("nguml-off", off.has(w.name));
-                row.classList.toggle("nguml-ext", ext.has(w.name));
-                if (isWidgetWired(this, w) !== row._ngWired) row.sync();
-                else row.pull?.();
-            }
+            this._nguml?.refresh();
         };
 
         // right-click -> promote any parameter to a real input socket (subgraph-ready),
@@ -726,7 +560,7 @@ app.registerExtension({
         nodeType.prototype.getExtraMenuOptions = function (canvas, options) {
             getExtraMenuOptions?.apply(this, arguments);
             const items = [];
-            for (const wn of SECTIONS.flatMap(s => s.widgets)) {
+            for (const wn of PARAMS) {
                 const w = wByName(this, wn);
                 if (!w || w.type === CONVERTED) continue;
                 items.push({ content: niceLabel(wn), callback: () => convertWidgetToInput(this, w) });
@@ -772,6 +606,8 @@ function api_addStatusListener() {
         node._ngumlStatus = `loaded ✓ ${d.model} — ${bits.join(" · ")}`;
         if (node._nguml) {
             node._nguml.status.textContent = node._ngumlStatus;
+            node._nguml.status.title = node._ngumlStatus;
+            syncHeight(node);
         }
     });
 }

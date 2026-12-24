@@ -1,31 +1,22 @@
 // nougan-lora-loader-ui.js — DOM frontend for the Nougan Lora Loader.
-// Same design language as the Nougan Ultimate Model Loader: ONE litegraph DOM widget,
-// boxed / renamable / drag-reorderable sections, purple accent, status strip (WebGPU with a
-// 2D fallback), type-to-search picker. MODEL / CLIP in and out are real sockets, so the node
-// wires into subgraphs like any other.
+// A compact stack in the style of rgthree's Power Lora Loader: flat pill rows that use
+// ComfyUI's widget theme colours, no panels or headers, options in the right-click menu.
 //
-//  • Section "LoRA Stack": toggle-all row, one row per LoRA (switch · ⠿ grip · name · ✕ ·
-//    strength stepper), "＋ Add LoRA".
-//  • Section "Options": single strength ↔ separate Model & Clip, remove all.
-//  • stepper: drag to scrub · click the value to type · Alt+click = 1.00 · Shift = fine ·
-//    wheel = ±0.05 · ‹ › step ±0.05
-//  • row: click the name to swap · right-click for toggle / move / remove · hover for ⠿ and ✕
-//  • picker: search, folder chips, favourites, click to add / remove, ↑↓ Enter
+//  • row: toggle · name (click = swap, drag = reorder, right-click = menu) · ◀ strength ▶
+//  • strength: drag to scrub · click to type · Alt+click = 1.00 · Shift = fine · wheel
+//  • node menu: single / separate Model & Clip strengths, toggle all, remove all
 //
 // Data model is UNCHANGED — hidden `lora_data` JSON (on / name / model / clip / split) — so
-// nougan_lora_loader.py and the Live Panel keep working. Section headings and order are saved
-// in node.properties (no Python change needed).
+// nougan_lora_loader.py and the Live Panel keep working.
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-11-17a";
+const BUILD = "2026-12-23a";
 const NODE_NAME = "NouganLoraLoader";
 const DATA = "lora_data";
 const PANEL_WIDGET = "lz_panel";
-const MIN_W = 340;
+const MIN_W = 280;
 
-const S_MIN = -2;      // visual range of the strength bars
-const S_MAX = 2;       // (typing a value allows ±10)
 const HARD = 10;
 const STEP = 0.05;
 const FAV_KEY = "nougan_lora_favorites";
@@ -36,117 +27,47 @@ const PROP_SHOW = "Show Strengths";
 const MODE_SINGLE = "Single Strength";
 const MODE_SEPARATE = "Separate Model & Clip";
 
-// section headings + order live in node.properties
-const PROP_ORDER = "Section Order";
-const SECTIONS = [
-    { key: "stack",   prop: "Heading Stack",   def: "LoRA Stack" },
-    { key: "options", prop: "Heading Options", def: "Options" },
-];
-
-
-// ── css (same palette as the Ultimate Loader) ──────────────────────────────
+// ── css ────────────────────────────────────────────────────────────────────
 
 const CSS = `
-.nglz-inner{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;
-  padding:4px 2px 6px;font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;overflow:visible;
+.nglz-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
+  padding:2px 6px 4px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);
   pointer-events:auto;user-select:none;}
 .nglz-inner *{box-sizing:border-box;}
-.nglz-inner button{font:inherit;color:inherit;}
 .nglz-inner>*{flex-shrink:0;}
-.nglz-strip{display:flex;align-items:center;gap:8px;height:22px;}
-.nglz-strip canvas{flex:0 0 64px;height:14px;border-radius:4px;background:#222;}
-.nglz-status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9aa3b2;font-size:11px;}
-.nglz-section{border:1px solid #3a3a46;border-radius:6px;background:rgba(255,255,255,.02);overflow:hidden;}
-.nglz-sec-head{display:flex;align-items:center;gap:6px;padding:4px 6px;
-  background:rgba(255,255,255,.045);border-bottom:1px solid #3a3a46;}
-.nglz-grip{cursor:grab;color:#6b7280;user-select:none;padding:0 2px;}
-.nglz-grip:active{cursor:grabbing;}
-.nglz-sec-title{flex:1;background:transparent;border:none;outline:none;color:#e8b4ff;user-select:text;
-  font-weight:600;font-size:12px;padding:1px 2px;border-radius:3px;min-width:0;}
-.nglz-sec-title:focus{background:rgba(255,255,255,.07);}
-.nglz-chev{cursor:pointer;color:#6b7280;user-select:none;width:14px;text-align:center;}
-.nglz-sec-body{display:flex;flex-direction:column;gap:4px;padding:6px;}
-.nglz-sec-body.nglz-collapsed{display:none;}
-.nglz-drop-hint{outline:1px dashed #7c3aed;outline-offset:-1px;}
-
-/* switch (identical look to the Ultimate Loader) */
-.nglz-switch{position:relative;width:34px;height:18px;border-radius:9px;background:#3a3a46;
-  cursor:pointer;transition:background .15s;flex:0 0 auto;}
-.nglz-switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;
-  border-radius:50%;background:#aab;transition:transform .15s, background .15s;}
-.nglz-switch.on{background:#7c3aed;}
-.nglz-switch.on::after{transform:translateX(16px);background:#fff;}
-.nglz-switch.mid{background:#5b3aa6;}
-.nglz-switch.mid::after{transform:translateX(8px);background:#e8d9ff;}
-.nglz-switch-label{color:#c9ced8;}
-
-/* options rows */
-.nglz-orow{display:flex;align-items:center;gap:8px;min-height:22px;}
-.nglz-label{flex:0 0 104px;color:#9aa3b2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.nglz-octl{flex:1;display:flex;align-items:center;gap:8px;justify-content:flex-end;}
-.nglz-btn{cursor:pointer;background:#1b1b23;color:#dfe3ea;border:1px solid #444;border-radius:4px;
-  padding:2px 10px;font-size:12px;transition:border-color .12s,background .12s,color .12s;}
-.nglz-btn:hover{border-color:#7c3aed;color:#e8b4ff;}
-.nglz-btn.warn{background:#b3383e;border-color:#b3383e;color:#fff;}
-
-/* stack: column header + rows */
-.nglz-cols{display:flex;align-items:center;gap:7px;height:20px;padding:0 7px 0 7px;font-size:10.5px;color:#9aa3b2;}
-.nglz-cols-t{white-space:nowrap;}
-.nglz-cl{flex:none;width:92px;text-align:center;white-space:nowrap;overflow:hidden;}
+.nglz-cols,.nglz-row{display:flex;align-items:center;gap:6px;height:22px;padding:0 6px 0 4px;}
+.nglz-cols{color:var(--nz-dim,#999);border:1px solid transparent;height:18px;}
 .nglz-sp{flex:1;}
+.nglz-cl{flex:none;width:68px;text-align:center;}
 .nglz-list{display:flex;flex-direction:column;gap:4px;}
-.nglz-empty{padding:8px;text-align:center;color:#6b7280;font-size:11px;}
-.nglz-row{position:relative;display:flex;align-items:center;gap:7px;min-height:26px;padding:2px 6px;
-  background:rgba(255,255,255,.03);border:1px solid #2f2f3a;border-radius:5px;
-  transition:background .12s,opacity .12s,border-color .12s;}
-.nglz-row:hover{background:rgba(255,255,255,.06);border-color:#3a3a46;}
-.nglz-row.off{opacity:.45;}
-.nglz-row.drag{opacity:.55;box-shadow:0 6px 18px rgba(0,0,0,.5);}
-.nglz-row.over-t::before,.nglz-row.over-b::after{content:"";position:absolute;left:2px;right:2px;height:2px;
-  border-radius:1px;background:#7c3aed;}
-.nglz-row.over-t::before{top:-3px;}.nglz-row.over-b::after{bottom:-3px;}
-.nglz-nm{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:22px;cursor:pointer;}
-.nglz-rgrip{flex:none;width:10px;text-align:center;color:#6b7280;cursor:grab;font-size:12px;letter-spacing:-2px;
-  opacity:0;transition:opacity .12s;touch-action:none;}
-.nglz-row:hover .nglz-rgrip{opacity:.9;}
-.nglz-rgrip:active{cursor:grabbing;}
-.nglz-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.nglz-txt .dir{color:#6b7280;font-size:10.5px;}
-.nglz-row:hover .nglz-txt .fn{color:#fff;}
-.nglz-row.off .nglz-txt .fn{text-decoration:line-through;}
-.nglz-miss{flex:none;font-size:8.5px;font-weight:800;letter-spacing:.08em;color:#fff;background:#b3383e;
-  border-radius:3px;padding:1px 4px;}
-.nglz-rowx{flex:none;width:16px;height:16px;display:grid;place-items:center;cursor:pointer;border-radius:4px;
-  color:#6b7280;font-size:12px;opacity:0;transition:opacity .12s,color .12s,background .12s;}
-.nglz-row:hover .nglz-rowx{opacity:1;}
-.nglz-rowx:hover{color:#fff;background:#b3383e;}
+.nglz-list:empty{display:none;}
+.nglz-row,.nglz-add{background:var(--nz-bg,#222);border:1px solid var(--nz-line,#666);border-radius:11px;}
+.nglz-row{position:relative;}
+.nglz-row.off>.nglz-nm,.nglz-row.off>.nglz-st{opacity:.4;}
+.nglz-row.drag{opacity:.5;}
+.nglz-row.over-t::before,.nglz-row.over-b::after{content:"";position:absolute;left:6px;right:6px;height:2px;background:#89b;}
+.nglz-row.over-t::before{top:-4px;}.nglz-row.over-b::after{bottom:-4px;}
 
-/* strength stepper: ‹ 1.00 › */
-.nglz-st{position:relative;flex:none;width:92px;height:20px;border-radius:4px;background:#1b1b23;
-  border:1px solid #444;overflow:hidden;cursor:ew-resize;touch-action:none;transition:border-color .12s;}
-.nglz-st:hover{border-color:#7c3aed;}
-.nglz-fill{position:absolute;top:0;bottom:0;pointer-events:none;
-  background:linear-gradient(90deg,rgba(124,58,237,.35),rgba(168,85,247,.8));}
-.nglz-fill.neg{background:linear-gradient(90deg,rgba(34,211,238,.8),rgba(34,211,238,.3));}
-.nglz-row.off .nglz-fill{opacity:.35;}
-.nglz-tick{position:absolute;top:2px;bottom:2px;width:1px;background:rgba(255,255,255,.12);pointer-events:none;}
-.nglz-tick.z{background:rgba(255,255,255,.26);}
-.nglz-val{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-  font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;color:#dfe3ea;
-  text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none;}
-.nglz-val.hard{color:#e8b4ff;}
-.nglz-ar{position:absolute;top:0;bottom:0;width:16px;display:grid;place-items:center;font-size:13px;
-  color:#9aa3b2;opacity:.55;cursor:pointer;transition:opacity .12s,color .12s;}
-.nglz-st:hover .nglz-ar{opacity:1;}
-.nglz-ar:hover{color:#fff;}
-.nglz-ar.l{left:0;}.nglz-ar.r{right:0;}
-.nglz-in{position:absolute;inset:0;width:100%;height:100%;z-index:3;background:#0f0f14;color:#dfe3ea;border:0;
-  outline:1px solid #7c3aed;border-radius:4px;text-align:center;font:700 11.5px "Inter",sans-serif;user-select:text;}
+.nglz-switch{position:relative;flex:none;width:22px;height:12px;border-radius:6px;cursor:pointer;
+  background:rgba(255,255,255,.12);}
+.nglz-switch::after{content:"";position:absolute;top:1px;left:1px;width:10px;height:10px;border-radius:50%;background:#888;}
+.nglz-switch.on::after{left:11px;background:#89b;}
+.nglz-switch.mid::after{left:6px;}
 
-/* add button */
-.nglz-add{margin-top:4px;width:100%;height:26px;border-radius:5px;cursor:pointer;font-weight:600;font-size:11.5px;
-  color:#c9ced8;background:#1b1b23;border:1px solid #444;transition:border-color .12s,color .12s,background .12s;}
-.nglz-add:hover{border-color:#7c3aed;color:#e8b4ff;background:rgba(124,58,237,.12);}
+.nglz-nm{flex:1;min-width:0;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  cursor:pointer;touch-action:none;}
+.nglz-nm.missing{color:#c66;}
+
+.nglz-st{position:relative;flex:none;width:68px;height:20px;display:flex;align-items:center;
+  cursor:ew-resize;touch-action:none;}
+.nglz-val{flex:1;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none;}
+.nglz-ar{width:14px;text-align:center;font-size:8px;line-height:20px;cursor:pointer;color:var(--nz-dim,#999);}
+.nglz-ar:hover{color:var(--nz-text,#fff);}
+.nglz-in{position:absolute;inset:0;width:100%;height:100%;z-index:3;background:var(--nz-bg,#222);
+  color:inherit;border:1px solid #89b;border-radius:4px;text-align:center;font:inherit;user-select:text;}
+
+.nglz-add{width:100%;height:22px;cursor:pointer;color:inherit;font:inherit;}
+.nglz-add:hover{border-color:#89b;}
 
 /* picker (body-appended so no node wrapper can clip it) */
 .nglzp{position:fixed;z-index:100000;width:430px;max-width:94vw;max-height:72vh;display:flex;flex-direction:column;
@@ -155,28 +76,28 @@ const CSS = `
 .nglzp *{box-sizing:border-box;}
 .nglzp button{font:inherit;color:inherit;}
 .nglzp-h{display:flex;align-items:center;gap:8px;padding:10px 12px 6px;}
-.nglzp-h .t{font-weight:700;letter-spacing:.1em;font-size:11px;color:#e8b4ff;}
+.nglzp-h .t{font-weight:700;letter-spacing:.1em;font-size:11px;color:#bcd;}
 .nglzp-h .c{font-size:10px;color:#9aa3b2;}
 .nglzp-h .sp{flex:1;}
 .nglzp-x{cursor:pointer;color:#6b7280;padding:0 4px;font-size:14px;}.nglzp-x:hover{color:#fff;}
 .nglzp-s{padding:0 12px 8px;}
 .nglzp-s input{width:100%;padding:7px 10px;border-radius:6px;background:#15151b;color:inherit;border:1px solid #444;
   font:inherit;outline:none;user-select:text;}
-.nglzp-s input:focus{border-color:#7c3aed;box-shadow:0 0 0 3px rgba(124,58,237,.18);}
+.nglzp-s input:focus{border-color:#89b;box-shadow:0 0 0 3px rgba(136,153,187,.18);}
 .nglzp-f{display:flex;flex-wrap:wrap;gap:5px;padding:0 12px 8px;max-height:64px;overflow:auto;}
 .nglzp-fc{cursor:pointer;font-size:10.5px;padding:2px 9px;border-radius:99px;background:#23232c;border:1px solid #3a3a46;
   color:#9aa3b2;transition:all .12s;}
-.nglzp-fc:hover{border-color:#7c3aed;color:#e8b4ff;}
-.nglzp-fc.on{background:#7c3aed;color:#fff;border-color:#a78bfa;font-weight:700;}
+.nglzp-fc:hover{border-color:#89b;color:#bcd;}
+.nglzp-fc.on{background:#89b;color:#fff;border-color:#89b;font-weight:700;}
 .nglzp-l{flex:1;overflow:auto;padding:2px 6px 6px;border-top:1px solid #2a2a33;}
 .nglzp-it{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;}
-.nglzp-it:hover,.nglzp-it.hi{background:rgba(124,58,237,.25);}
-.nglzp-it.in{background:rgba(124,58,237,.14);}
+.nglzp-it:hover,.nglzp-it.hi{background:rgba(136,153,187,.25);}
+.nglzp-it.in{background:rgba(136,153,187,.14);}
 .nglzp-st{width:18px;text-align:center;font-size:15px;line-height:1;cursor:pointer;color:#555;transition:transform .12s,color .12s;}
-.nglzp-st:hover{color:#e8b4ff;transform:scale(1.2);}.nglzp-st.on{color:#e8b4ff;}
+.nglzp-st:hover{color:#bcd;transform:scale(1.2);}.nglzp-st.on{color:#bcd;}
 .nglzp-ck{flex:none;width:15px;height:15px;border-radius:4px;border:1.5px solid #4a4a56;display:grid;place-items:center;
   font-size:10px;color:transparent;transition:all .12s;}
-.nglzp-it.in .nglzp-ck{background:#7c3aed;border-color:#7c3aed;color:#fff;font-weight:900;}
+.nglzp-it.in .nglzp-ck{background:#89b;border-color:#89b;color:#fff;font-weight:900;}
 .nglzp-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .nglzp-nm .dir{color:#6b7280;font-size:10.5px;}
 .nglzp-nm .fn{font-weight:600;}
@@ -185,8 +106,8 @@ const CSS = `
 .nglzp-ft{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #2a2a33;background:#15151b;}
 .nglzp-ft .h{flex:1;font-size:10px;color:#6b7280;}
 .nglzp-done{cursor:pointer;padding:5px 16px;border-radius:6px;font-weight:700;font-size:11px;letter-spacing:.08em;
-  text-transform:uppercase;color:#fff;background:#7c3aed;border:1px solid #a78bfa;}
-.nglzp-done:hover{background:#8b5cf6;}
+  text-transform:uppercase;color:#fff;background:#89b;border:1px solid #89b;}
+.nglzp-done:hover{background:#9ac;}
 `;
 
 function injectCss() {
@@ -261,62 +182,6 @@ async function loras(force = false) {
 }
 
 const isMissing = (name) => _files != null && !_files.some(f => norm(f) === norm(name));
-
-
-// ── WebGPU status canvas (2D fallback) — same strip as the Ultimate Loader ──
-
-async function startStrip(canvas) {
-    const w = canvas.width = 128, hgt = canvas.height = 28;
-    if (navigator.gpu) {
-        try {
-            const adapter = await navigator.gpu.requestAdapter({ powerPreference: "low-power" });
-            if (adapter) {
-                const device = await adapter.requestDevice();
-                const ctx = canvas.getContext("webgpu");
-                if (ctx) {
-                    const format = navigator.gpu.getPreferredCanvasFormat();
-                    ctx.configure({ device, format, alphaMode: "opaque" });
-                    let raf, t0 = performance.now();
-                    const frame = () => {
-                        if (!canvas.isConnected) return;
-                        if (document.hidden) { raf = requestAnimationFrame(frame); return; }
-                        const t = (performance.now() - t0) / 1000;
-                        const enc = device.createCommandEncoder();
-                        const pass = enc.beginRenderPass({
-                            colorAttachments: [{
-                                view: ctx.getCurrentTexture().createView(),
-                                loadOp: "clear",
-                                clearValue: { r: .30 + .18 * Math.sin(t * 1.4), g: .12, b: .48 + .12 * Math.sin(t * .9 + 1), a: 1 },
-                                storeOp: "store",
-                            }],
-                        });
-                        pass.end();
-                        device.queue.submit([enc.finish()]);
-                        raf = requestAnimationFrame(frame);
-                    };
-                    frame();
-                    return () => cancelAnimationFrame(raf);
-                }
-            }
-        } catch (_) { /* fall through to 2D */ }
-    }
-    const c2 = canvas.getContext("2d");
-    if (!c2) return () => { };
-    let raf;
-    const frame = () => {
-        if (!canvas.isConnected) return;
-        if (!document.hidden) {
-            const t = performance.now() / 1000;
-            const g = c2.createLinearGradient(0, 0, w, 0);
-            g.addColorStop(0, `hsl(${(t * 40) % 360},70%,45%)`);
-            g.addColorStop(1, `hsl(${(t * 40 + 80) % 360},70%,40%)`);
-            c2.fillStyle = g; c2.fillRect(0, 0, w, hgt);
-        }
-        raf = requestAnimationFrame(frame);
-    };
-    frame();
-    return () => cancelAnimationFrame(raf);
-}
 
 
 // ── data ───────────────────────────────────────────────────────────────────
@@ -404,14 +269,7 @@ function toggleAll(node) {
     node.__lzCommit?.();
 }
 
-function sectionOrder(node) {
-    const known = SECTIONS.map(s => s.key);
-    const saved = String(node.properties?.[PROP_ORDER] || "").split(",").map(s => s.trim()).filter(k => known.includes(k));
-    return [...saved, ...known.filter(k => !saved.includes(k))];
-}
-
-
-// ── strength stepper: ‹ 1.00 › (DOM) ───────────────────────────────────────
+// ── strength stepper: ◀ 1.00 ▶ (DOM) ───────────────────────────────────────
 
 class Bar {
     // get() -> number; set(v) writes the entry; onTouch() commits the JSON
@@ -420,14 +278,8 @@ class Bar {
 
         const el = h("div", "nglz-st");
         el.title = "Drag to scrub · click value to type · Alt+click = 1.00 · Shift = fine · wheel = ±0.05";
-        el.innerHTML = `
-            <div class="nglz-fill"></div>
-            <div class="nglz-tick" style="left:${((1 - S_MIN) / (S_MAX - S_MIN)) * 100}%"></div>
-            <div class="nglz-tick z" style="left:50%"></div>
-            <span class="nglz-val"></span>
-            <span class="nglz-ar l">‹</span><span class="nglz-ar r">›</span>`;
+        el.innerHTML = `<span class="nglz-ar l">◀</span><span class="nglz-val"></span><span class="nglz-ar r">▶</span>`;
         this.el = el;
-        this.fill = el.querySelector(".nglz-fill");
         this.val = el.querySelector(".nglz-val");
 
         el.querySelector(".nglz-ar.l").addEventListener("click", (e) => { e.stopPropagation(); this.put(this.get() - (e.shiftKey ? 0.01 : STEP)); });
@@ -498,13 +350,7 @@ class Bar {
     }
 
     paint() {
-        const v = this.get();
-        const pos = clamp((v - S_MIN) / (S_MAX - S_MIN), 0, 1);
-        this.val.textContent = fmt(v);
-        this.val.classList.toggle("hard", v > S_MAX || v < S_MIN);
-        this.fill.className = "nglz-fill" + (v < 0 ? " neg" : "");
-        this.fill.style.left = (Math.min(pos, 0.5) * 100) + "%";
-        this.fill.style.width = (Math.abs(pos - 0.5) * 100) + "%";
+        this.val.textContent = fmt(this.get());
     }
 }
 
@@ -698,272 +544,103 @@ function buildDom(node) {
     injectCss();
     hideDataWidget(node);
     loadStack(node);
-    node.properties = node.properties || {};
-    for (const s of SECTIONS) if (node.properties[s.prop] == null) node.properties[s.prop] = s.def;
 
     const inner = h("div", "nglz-inner");
     guardPanel(inner);
 
-    // status strip (WebGPU canvas + text)
-    const strip = h("div", "nglz-strip");
-    const gpuCanvas = document.createElement("canvas");
-    const status = h("div", "nglz-status");
-    strip.appendChild(gpuCanvas);
-    strip.appendChild(status);
-    inner.appendChild(strip);
-    let stripStop = null, stripDead = false;
-    startStrip(gpuCanvas).then((fn) => { if (stripDead) fn?.(); else stripStop = fn; });
+    // follow the active ComfyUI theme
+    const LG = window.LiteGraph || {};
+    for (const [v, c] of [["--nz-bg", LG.WIDGET_BGCOLOR], ["--nz-line", LG.WIDGET_OUTLINE_COLOR],
+        ["--nz-text", LG.WIDGET_TEXT_COLOR], ["--nz-dim", LG.WIDGET_SECONDARY_TEXT_COLOR]]) {
+        if (c) inner.style.setProperty(v, c);
+    }
 
-    const parts = {};
-    const touch = () => { sync(node); paintStatus(); node.setDirtyCanvas(true, true); };
+    const cols = h("div", "nglz-cols");
+    const all = h("div", "nglz-switch");
+    all.title = "Toggle all";
+    all.onclick = () => toggleAll(node);
+    const list = h("div", "nglz-list");
+    const add = h("button", "nglz-add", "＋ Add Lora");
+    add.onclick = (ev) => openPicker(node, ev);
+    inner.append(cols, list, add);
+
+    const touch = () => { sync(node); node.setDirtyCanvas(true, true); };
     const commit = () => { sync(node); render(); node.setDirtyCanvas(true, true); };
 
-    function paintStatus() {
-        const st = node.__stack || [];
-        const on = st.filter(e => e.on).length;
-        const miss = st.filter(e => e.on && isMissing(e.name)).length;
-        if (!st.length) { status.textContent = "empty — add a LoRA below"; return; }
-        const bits = [`${on}/${st.length} on`, isSep(node) ? "model + clip" : "single strength"];
-        if (miss) bits.push(`⚠ ${miss} missing`);
-        status.textContent = bits.join(" · ");
+    // Press on a name: a small movement starts a reorder, otherwise it stays a click.
+    let dragged = false;
+    function startDrag(e, row, idx) {
+        if (e.button !== 0) return;
+        dragged = false;
+        const startY = e.clientY;
+        const rows = [...list.children];
+        let to = idx;
+        const clear = () => rows.forEach(r => r.classList.remove("over-t", "over-b"));
+        const mv = (ev) => {
+            if (!dragged && Math.abs(ev.clientY - startY) < 4) return;
+            dragged = true;
+            row.classList.add("drag");
+            clear();
+            let at = rows.findIndex(r => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+            if (at < 0) at = rows.length;
+            rows[Math.min(at, rows.length - 1)].classList.add(at === rows.length ? "over-b" : "over-t");
+            to = at > idx ? at - 1 : at;
+        };
+        // capture phase: guardPanel stops these events from bubbling to window
+        const up = () => {
+            removeEventListener("pointermove", mv, true);
+            removeEventListener("pointerup", up, true);
+            removeEventListener("pointercancel", up, true);
+            clear();
+            row.classList.remove("drag");
+            if (dragged && to !== idx) {
+                const [m] = node.__stack.splice(idx, 1);
+                node.__stack.splice(to, 0, m);
+                commit();
+            }
+        };
+        addEventListener("pointermove", mv, true);
+        addEventListener("pointerup", up, true);
+        addEventListener("pointercancel", up, true);
+    }
+
+    function renderRow(en, idx) {
+        const row = h("div", "nglz-row" + (en.on ? "" : " off"));
+        row.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(node, idx, e); });
+
+        const sw = h("div", "nglz-switch" + (en.on ? " on" : ""));
+        sw.onclick = () => { en.on = !en.on; commit(); };
+
+        const missing = isMissing(en.name);
+        const nm = h("span", "nglz-nm" + (missing ? " missing" : ""), norm(en.name));
+        nm.title = en.name + (missing ? "\nMissing from models/loras: it will be skipped." : "")
+            + "\nClick to swap · drag to reorder · right-click for more";
+        nm.addEventListener("pointerdown", (e) => startDrag(e, row, idx));
+        nm.onclick = (ev) => { if (!dragged) openPicker(node, ev, idx); };
+        row.append(sw, nm);
+
+        if (isSep(node)) {
+            row.appendChild(new Bar(() => en.model, v => { en.model = v; }, touch).el);
+            row.appendChild(new Bar(() => en.clip, v => { en.clip = v; }, touch).el);
+        } else {
+            row.appendChild(new Bar(() => en.model, v => { en.model = v; en.clip = v; }, touch).el);
+        }
+        return row;
     }
 
     function render() {
-        parts.stack?.render();
-        parts.options?.paint();
-        paintStatus();
+        const st = node.__stack || [];
+        const on = st.filter(e => e.on).length;
+        all.className = "nglz-switch" + (st.length && on === st.length ? " on" : on ? " mid" : "");
+
+        cols.textContent = "";
+        cols.append(all, h("span", null, "Toggle All"), h("span", "nglz-sp"));
+        for (const t of (isSep(node) ? ["Model", "Clip"] : ["Strength"])) cols.appendChild(h("span", "nglz-cl", t));
+        cols.style.display = st.length ? "" : "none";
+
+        list.textContent = "";
+        st.forEach((en, i) => list.appendChild(renderRow(en, i)));
         syncHeight(node);
-    }
-
-    // ── section: LoRA stack ─────────────────────────────────────────────────
-    function buildStack(body) {
-        const cols = h("div", "nglz-cols");
-        const all = h("div", "nglz-switch");
-        all.title = "Toggle all LoRAs on / off";
-        all.onclick = () => toggleAll(node);
-        cols.appendChild(all);
-        cols.appendChild(h("span", "nglz-cols-t", "Toggle all"));
-        cols.appendChild(h("span", "nglz-sp"));
-        const list = h("div", "nglz-list");
-        const add = h("button", "nglz-add", "＋ Add LoRA");
-        add.onclick = (ev) => openPicker(node, ev);
-        body.appendChild(cols);
-        body.appendChild(list);
-        body.appendChild(add);
-
-        function startDrag(e, row, idx) {
-            e.preventDefault();
-            const grip = e.currentTarget;
-            grip.setPointerCapture?.(e.pointerId);
-            row.classList.add("drag");
-            const rows = [...list.querySelectorAll(".nglz-row")];
-            let target = idx, after = false;
-            const clear = () => rows.forEach(r => r.classList.remove("over-t", "over-b"));
-            const mv = (ev) => {
-                clear();
-                const first = rows[0].getBoundingClientRect();
-                const last = rows[rows.length - 1].getBoundingClientRect();
-                if (ev.clientY < first.top) { target = 0; after = false; }
-                else if (ev.clientY > last.bottom) { target = rows.length - 1; after = true; }
-                else {
-                    for (let i = 0; i < rows.length; i++) {
-                        const b = rows[i].getBoundingClientRect();
-                        if (ev.clientY >= b.top - 2 && ev.clientY <= b.bottom + 2) {
-                            target = i;
-                            after = ev.clientY > b.top + b.height / 2;
-                            break;
-                        }
-                    }
-                }
-                rows[target].classList.add(after ? "over-b" : "over-t");
-            };
-            const up = () => {
-                grip.removeEventListener("pointermove", mv);
-                grip.removeEventListener("pointerup", up);
-                grip.removeEventListener("pointercancel", up);
-                clear();
-                row.classList.remove("drag");
-                let to = target + (after ? 1 : 0);
-                if (to > idx) to--;
-                if (to !== idx) {
-                    const [m] = node.__stack.splice(idx, 1);
-                    node.__stack.splice(to, 0, m);
-                    commit();
-                }
-            };
-            grip.addEventListener("pointermove", mv);
-            grip.addEventListener("pointerup", up);
-            grip.addEventListener("pointercancel", up);
-        }
-
-        function renderRow(en, idx) {
-            const row = h("div", "nglz-row" + (en.on ? "" : " off"));
-            row.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); rowMenu(node, idx, e); });
-
-            const sw = h("div", "nglz-switch" + (en.on ? " on" : ""));
-            sw.title = en.on ? "Enabled" : "Disabled";
-            sw.onclick = () => { en.on = !en.on; commit(); };
-            row.appendChild(sw);
-
-            const nm = h("span", "nglz-nm");
-            nm.title = en.name + "\n(click to swap · right-click for more)";
-            const grip = h("span", "nglz-rgrip", "⠿");
-            grip.title = "Drag to reorder";
-            grip.addEventListener("pointerdown", (e) => startDrag(e, row, idx));
-            nm.appendChild(grip);
-
-            const txt = h("span", "nglz-txt");
-            const d = folderOf(en.name);
-            if (d !== ROOT) txt.appendChild(h("span", "dir", d + "/"));
-            txt.appendChild(h("span", "fn", baseOf(en.name)));
-            nm.appendChild(txt);
-
-            if (isMissing(en.name)) {
-                const m = h("span", "nglz-miss", "MISSING");
-                m.title = "This file isn't in models/loras — it will be skipped.";
-                nm.appendChild(m);
-            }
-
-            const x = h("span", "nglz-rowx", "✕");
-            x.title = "Remove";
-            x.onclick = (e) => { e.stopPropagation(); node.__stack.splice(idx, 1); commit(); };
-            nm.appendChild(x);
-
-            nm.onclick = (ev) => { if (!ev.target.closest(".nglz-rgrip") && !ev.target.closest(".nglz-rowx")) openPicker(node, ev, idx); };
-            row.appendChild(nm);
-
-            if (isSep(node)) {
-                row.appendChild(new Bar(() => en.model, v => { en.model = v; }, touch).el);
-                row.appendChild(new Bar(() => en.clip, v => { en.clip = v; }, touch).el);
-            } else {
-                row.appendChild(new Bar(() => en.model, v => { en.model = v; en.clip = v; }, touch).el);
-            }
-            return row;
-        }
-
-        return {
-            render() {
-                const st = node.__stack || [];
-                const on = st.filter(e => e.on).length;
-                all.classList.toggle("on", st.length > 0 && on === st.length);
-                all.classList.toggle("mid", on > 0 && on < st.length);
-
-                cols.querySelectorAll(".nglz-cl").forEach(e => e.remove());
-                for (const t of (isSep(node) ? ["Model", "Clip"] : ["Strength"])) cols.appendChild(h("span", "nglz-cl", t));
-                cols.style.display = st.length ? "" : "none";
-
-                list.textContent = "";
-                if (!st.length) list.appendChild(h("div", "nglz-empty", "No LoRAs yet."));
-                st.forEach((en, i) => list.appendChild(renderRow(en, i)));
-            },
-        };
-    }
-
-    // ── section: options ────────────────────────────────────────────────────
-    function buildOptions(body) {
-        // strengths mode
-        const r1 = h("div", "nglz-orow");
-        r1.appendChild(h("div", "nglz-label", "strengths"));
-        const c1 = h("span", "nglz-octl");
-        c1.appendChild(h("span", "nglz-switch-label", "separate model & clip"));
-        const sw = h("div", "nglz-switch");
-        sw.title = "Single strength ↔ separate Model & Clip strengths";
-        sw.onclick = () => setMode(node, !isSep(node));
-        c1.appendChild(sw);
-        r1.appendChild(c1);
-        body.appendChild(r1);
-
-        // remove all (two-click confirm)
-        const r2 = h("div", "nglz-orow");
-        r2.appendChild(h("div", "nglz-label", "stack"));
-        const c2 = h("span", "nglz-octl");
-        const clr = h("button", "nglz-btn", "remove all");
-        let armed = null;
-        const reset = () => { armed = null; clr.classList.remove("warn"); clr.textContent = "remove all"; };
-        clr.onclick = () => {
-            if (!(node.__stack || []).length) return;
-            if (!armed) {
-                clr.classList.add("warn");
-                clr.textContent = "click again to confirm";
-                armed = setTimeout(reset, 2000);
-                return;
-            }
-            clearTimeout(armed);
-            reset();
-            node.__stack = [];
-            commit();
-        };
-        c2.appendChild(clr);
-        r2.appendChild(c2);
-        body.appendChild(r2);
-
-        return { paint() { sw.classList.toggle("on", isSep(node)); } };
-    }
-
-    const builders = { stack: buildStack, options: buildOptions };
-
-    // sections in saved order — boxed, renamable, collapsible, drag-reorderable
-    for (const key of sectionOrder(node)) {
-        const spec = SECTIONS.find(s => s.key === key);
-        const sec = h("div", "nglz-section");
-        sec.dataset.key = key;
-
-        const head = h("div", "nglz-sec-head");
-        const grip = h("span", "nglz-grip", "⠿");
-        grip.title = "drag to reorder sections";
-        const title = h("input", "nglz-sec-title");
-        title.value = node.properties[spec.prop] ?? spec.def;
-        title.spellcheck = false;
-        title.title = "click to rename this heading";
-        guardTextInput(title);
-        title.addEventListener("input", () => { node.properties[spec.prop] = title.value; node.setDirtyCanvas(true, true); });
-        const chev = h("span", "nglz-chev", "▾");
-        head.appendChild(grip);
-        head.appendChild(title);
-        head.appendChild(chev);
-
-        const body = h("div", "nglz-sec-body");
-        parts[key] = builders[key](body);
-        chev.onclick = () => {
-            const collapsed = body.classList.toggle("nglz-collapsed");
-            chev.textContent = collapsed ? "▸" : "▾";
-            syncHeight(node);
-        };
-
-        grip.addEventListener("pointerdown", (e) => {
-            e.preventDefault(); e.stopPropagation();
-            grip.setPointerCapture?.(e.pointerId);
-            const onMove = (ev) => {
-                for (const s of inner.querySelectorAll(".nglz-section")) {
-                    s.classList.remove("nglz-drop-hint");
-                    const r = s.getBoundingClientRect();
-                    if (s !== sec && ev.clientY > r.top && ev.clientY < r.bottom) s.classList.add("nglz-drop-hint");
-                }
-            };
-            const onUp = (ev) => {
-                grip.removeEventListener("pointermove", onMove);
-                grip.removeEventListener("pointerup", onUp);
-                let target = null;
-                for (const s of inner.querySelectorAll(".nglz-section")) {
-                    const r = s.getBoundingClientRect();
-                    if (s !== sec && ev.clientY > r.top && ev.clientY < r.bottom) target = s;
-                    s.classList.remove("nglz-drop-hint");
-                }
-                if (target) {
-                    const before = ev.clientY < target.getBoundingClientRect().top + target.offsetHeight / 2;
-                    inner.insertBefore(sec, before ? target : target.nextSibling);
-                    node.properties[PROP_ORDER] = [...inner.querySelectorAll(".nglz-section")].map(s => s.dataset.key).join(",");
-                    node.setDirtyCanvas(true, true);
-                    syncHeight(node);
-                }
-            };
-            grip.addEventListener("pointermove", onMove);
-            grip.addEventListener("pointerup", onUp);
-        });
-
-        sec.appendChild(head);
-        sec.appendChild(body);
-        inner.appendChild(sec);
     }
 
     // hooks other code (Live Panel, picker, menus) relies on
@@ -990,12 +667,12 @@ function buildDom(node) {
     dw.computeSize = () => {
         const sh = inner.scrollHeight;
         if (sh > 4) lastH = sh;
-        return [Math.max(MIN_W, node.size[0]), Math.max(60, (lastH || sh) + 10)];
+        return [Math.max(MIN_W, node.size[0]), Math.max(30, (lastH || sh) + 6)];
     };
     const ro = new ResizeObserver(() => { if (inner.scrollHeight > 4) syncHeight(node); });
     ro.observe(inner);
 
-    node._nglz = { inner, status, dw, ro, stopStrip: () => { stripDead = true; stripStop?.(); } };
+    node._nglz = { inner, dw, ro };
 
     render();
     // learn which files exist so missing LoRAs get flagged
@@ -1006,7 +683,6 @@ function teardownDom(node) {
     const st = node._nglz;
     if (!st) return;
     try { st.ro?.disconnect(); } catch { }
-    try { st.stopStrip?.(); } catch { }
     closePicker();
     if (st.dw && node.widgets) {
         // unregister from the frontend's dom-widget store, or a ghost of the old panel re-mounts
@@ -1058,6 +734,14 @@ app.registerExtension({
             onResize?.apply(this, [size]);
         };
 
+        // "Show Strengths" edited in the Properties panel
+        const onPropertyChanged = nodeType.prototype.onPropertyChanged;
+        nodeType.prototype.onPropertyChanged = function (name, value) {
+            const r = onPropertyChanged?.apply(this, arguments);
+            if (name === PROP_SHOW && this._nglz) setMode(this, value === MODE_SEPARATE);
+            return r;
+        };
+
         // cheap per-frame check: lora_data edited from outside (Live Panel, undo, script)
         const onDrawBackground = nodeType.prototype.onDrawBackground;
         nodeType.prototype.onDrawBackground = function () {
@@ -1077,6 +761,7 @@ app.registerExtension({
                 { content: `${sep ? "✓ " : ""}LoRA strengths: separate Model & Clip`, callback: () => setMode(node, true) },
                 { content: `${!sep ? "✓ " : ""}LoRA strengths: single`, callback: () => setMode(node, false) },
                 { content: "Toggle all LoRAs on/off", callback: () => toggleAll(node) },
+                { content: "Remove all LoRAs", callback: () => { node.__stack = []; node.__lzCommit?.(); } },
                 null,
             ];
         } catch { return []; }

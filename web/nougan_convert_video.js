@@ -10,38 +10,32 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
-const ACCENT = "#c46bd8";
+const ACCENT = "#89b";
 
 const CSS = `
-.ncv-editor { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding: 6px;
-    display: flex; flex-direction: column; overflow: hidden;
-    background: var(--comfy-input-bg, #1b1b21); border: 1px solid rgba(255,255,255,.08);
-    border-radius: 8px; font-family: inherit; user-select: none; }
+.ncv-editor { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; display: flex;
+    flex-direction: column; gap: 4px; overflow: hidden; font: 12px Arial, sans-serif;
+    color: var(--input-text, #ddd); user-select: none; }
 .ncv-preview { position: relative; width: 100%; flex: 1 1 140px; min-height: 90px;
-    background: #000; border-radius: 5px; overflow: hidden; cursor: crosshair; }
+    background: #000; border-radius: 6px; overflow: hidden; cursor: crosshair; }
 .ncv-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ncv-crop { position: absolute; border: 1.5px solid ${ACCENT}; border-radius: 2px;
     box-shadow: 0 0 0 9999px rgba(0,0,0,.45); cursor: move; display: none; }
-.ncv-crop i { position: absolute; width: 9px; height: 9px; background: ${ACCENT};
-    border-radius: 2px; }
+.ncv-crop i { position: absolute; width: 9px; height: 9px; background: ${ACCENT}; border-radius: 2px; }
 .ncv-crop i[data-h="nw"] { left: -5px; top: -5px; cursor: nwse-resize; }
 .ncv-crop i[data-h="ne"] { right: -5px; top: -5px; cursor: nesw-resize; }
 .ncv-crop i[data-h="sw"] { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .ncv-crop i[data-h="se"] { right: -5px; bottom: -5px; cursor: nwse-resize; }
-.ncv-transport { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex: 0 0 auto; }
-.ncv-play { width: 26px; height: 22px; border: 0; border-radius: 5px;
-    background: rgba(196,107,216,.18); color: #e0b0ee; font-size: 11px; cursor: pointer; }
-.ncv-play:hover { background: rgba(196,107,216,.32); }
-.ncv-time { flex: 1; font-size: 11px; color: #b8b8c4; font-variant-numeric: tabular-nums;
-    white-space: nowrap; overflow: hidden; }
-.ncv-tools { display: flex; gap: 6px; margin-top: 6px; flex: 0 0 auto; }
-.ncv-tools button { border: 0; border-radius: 5px; padding: 3px 10px; font-size: 10.5px;
-    background: rgba(255,255,255,.07); color: #c5c5d2; cursor: pointer; }
-.ncv-tools button:hover { background: rgba(255,255,255,.13); color: #e8e8f0; }
-.ncv-timeline { position: relative; height: 58px; flex: 0 0 58px; margin-top: 6px;
-    background: #101014; border-radius: 5px; overflow: hidden; cursor: crosshair; }
+.ncv-bar { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.ncv-bar button { flex: none; height: 22px; min-width: 26px; padding: 0 8px; border-radius: 11px; font: inherit;
+    color: inherit; background: var(--comfy-input-bg, #222); border: 1px solid var(--border-color, #666); cursor: pointer; }
+.ncv-bar button:hover { border-color: ${ACCENT}; }
+.ncv-bar button:disabled { opacity: .4; cursor: default; }
+.ncv-time { flex: 1; min-width: 0; text-align: right; color: var(--descrip-text, #999); font-size: 11px;
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ncv-timeline { position: relative; flex: 0 0 40px; background: #101014; border-radius: 6px;
+    overflow: hidden; cursor: crosshair; }
 .ncv-timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.ncv-hint { margin-top: 5px; font-size: 10px; color: #7d7d8c; line-height: 1.45; flex: 0 0 auto; }
 `;
 
 let _styleDone = false;
@@ -92,21 +86,17 @@ class ConvertEditor {
         this.el = document.createElement("div");
         this.el.className = "ncv-editor";
         this.el.innerHTML = `
-            <div class="ncv-preview"><canvas></canvas>
+            <div class="ncv-preview" title="Drag to draw a crop box"><canvas></canvas>
                 <div class="ncv-crop"><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div>
             </div>
-            <div class="ncv-transport">
+            <div class="ncv-timeline" title="Drag to scrub · drag edges to trim · double-click to cut"><canvas></canvas></div>
+            <div class="ncv-bar">
                 <button class="ncv-play" title="Play kept regions">▶</button>
-                <span class="ncv-time">queue the node once to load the editor</span>
-            </div>
-            <div class="ncv-tools">
                 <button class="ncv-cut" title="Split the segment under the playhead">cut</button>
-                <button class="ncv-del" title="Delete selected segment">delete</button>
-                <button class="ncv-clearcrop" title="Clear crop">clear crop</button>
-            </div>
-            <div class="ncv-timeline"><canvas></canvas></div>
-            <div class="ncv-hint">drag on preview: draw crop · drag timeline: scrub (audible) ·
-                drag edges: trim/cut points (snap) · double-click timeline: cut at playhead</div>`;
+                <button class="ncv-del" title="Delete the selected segment">delete</button>
+                <button class="ncv-clearcrop" title="Clear crop" style="display:none"></button>
+                <span class="ncv-time">queue the node once</span>
+            </div>`;
         this.preview = this.el.querySelector(".ncv-preview");
         this.pCanvas = this.el.querySelector(".ncv-preview canvas");
         this.cropEl = this.el.querySelector(".ncv-crop");
@@ -114,6 +104,8 @@ class ConvertEditor {
         this.tl = this.el.querySelector(".ncv-timeline");
         this.tCanvas = this.el.querySelector(".ncv-timeline canvas");
         this.playBtn = this.el.querySelector(".ncv-play");
+        this.delBtn = this.el.querySelector(".ncv-del");
+        this.cropBtn = this.el.querySelector(".ncv-clearcrop");
 
         this._bind();
         this._ro = new ResizeObserver(() => this.draw());
@@ -138,7 +130,7 @@ class ConvertEditor {
             this.draw();
         } catch {
             this.mf = null;
-            this.timeEl.textContent = "queue the node once to load the editor";
+            this.timeEl.textContent = "queue the node once";
             if (tries > 0) setTimeout(() => this.refresh(tries - 1), 400);
         }
     }
@@ -469,9 +461,11 @@ class ConvertEditor {
         this._drawPreview();
         this._drawTimeline();
         const outDur = this.segs.reduce((s, [a, b]) => s + b - a, 0);
-        this.timeEl.textContent =
-            `${fmt(this.playhead)}  ·  kept ${fmt(outDur)} of ${fmt(this.mf.dur)}` +
-            (this.crop ? `  ·  crop ${Math.round(this.crop.w)}×${Math.round(this.crop.h)}` : "");
+        this.timeEl.textContent = `${fmt(this.playhead)} · kept ${fmt(outDur)}/${fmt(this.mf.dur)}`;
+        this.timeEl.title = this.timeEl.textContent;
+        this.delBtn.disabled = this.sel < 0 || this.segs.length <= 1;
+        this.cropBtn.style.display = this.crop ? "" : "none";
+        if (this.crop) this.cropBtn.textContent = `✕ ${Math.round(this.crop.w)}×${Math.round(this.crop.h)}`;
     }
 
     _drawPreview() {
@@ -533,7 +527,7 @@ class ConvertEditor {
         ctx.fillRect(x(prev), 0, w - x(prev), h);
         // kept tint + selection
         this.segs.forEach(([a, b], i) => {
-            ctx.fillStyle = i === this.sel ? "rgba(196,107,216,.30)" : "rgba(196,107,216,.12)";
+            ctx.fillStyle = i === this.sel ? "rgba(136,153,187,.40)" : "rgba(136,153,187,.15)";
             ctx.fillRect(x(a), 0, x(b) - x(a), h);
         });
         // boundaries
@@ -554,8 +548,8 @@ class ConvertEditor {
 
 // ── ComfyUI extension wiring ─────────────────────────────────────────────────
 
-const MIN_NODE_W = 400;
-const EDITOR_MIN_H = 320;   // smallest height the editor widget may be given (preview flexes above this)
+const MIN_NODE_W = 340;
+const EDITOR_MIN_H = 240;   // smallest height the editor widget may be given (preview flexes above this)
 const EDITOR_EXTRA_H = 64;  // extra room on first creation so the preview starts roomy
 
 // Hide an editor-driven widget so it takes no space on any frontend version.

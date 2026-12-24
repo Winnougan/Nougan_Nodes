@@ -1,7 +1,7 @@
 // Nougan Ultimate KSampler — frontend (unified node; also serves the legacy H3 name).
-// Preview panel derived from the Preview Mirror (same kj_preview_override stream) plus a
-// WebGPU progress bar along the bottom. Renders video/image, σ/Δ graph, step time and the
-// audio spectrogram in its own DOM panel. No imports from KJNodes; CSS is injected here.
+// Slim panel: one toolbar pill (status + progress), the preview, and opt-in graphs
+// (σ/Δ, step time, audio spectrogram). Settings still at their defaults are tucked away
+// behind ⋯. Preview stream is the same kj_preview_override one. No imports from KJNodes.
 const { app } = window.comfyAPI.app;
 const { api } = window.comfyAPI.api;
 
@@ -9,9 +9,52 @@ const NODE_NAMES = new Set(["NouganUltimateKSampler", "NouganH3KSampler"]);
 const STYLE_ID = "ng-uk-stylesheet";
 const GRAPH_PAD_X = 4;
 
-console.log("[Nougan.UKS] extension loaded — build 2026-11-11a (unified node: cfg number, 0 = CFG-free)");
+console.log("[Nougan.UKS] extension loaded — build 2026-12-23a (unified node: cfg number, 0 = CFG-free)");
 
-const CSS = `.ng-uk-root{width:100%;height:100%;position:relative;background:#151517;color:#b0b0b0;font:12px monospace;display:flex;flex-direction:column;overflow:hidden;user-select:none;border-radius:8px;box-sizing:border-box} .ng-uk-preview-box{flex:1 1 auto;min-height:80px;margin:6px 6px 0;display:flex;flex-direction:column;background:#0a0a0c;border:1px solid #2a2a2e;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.45)} .ng-uk-preview-titlebar{flex:0 0 26px;display:flex;align-items:center;justify-content:space-between;padding:0 6px 0 10px;background:linear-gradient(#232328,#1b1b1f);border-bottom:1px solid #2a2a2e} .ng-uk-preview-label{color:#8a8a92;font:10px monospace;letter-spacing:.12em;text-transform:uppercase;pointer-events:none} .ng-uk-collapse-btn{flex:0 0 auto;width:20px;height:18px;line-height:1;padding:0;background:transparent;color:#707078;border:1px solid transparent;border-radius:4px;font:11px monospace;cursor:pointer;display:flex;align-items:center;justify-content:center} .ng-uk-collapse-btn:hover{background:#3a3a40;color:#e0e0e0;border-color:#4a4a52} .ng-uk-root.ng-uk-collapsed .ng-uk-image-area, .ng-uk-root.ng-uk-collapsed .ng-uk-panel-grip, .ng-uk-root.ng-uk-collapsed .ng-uk-panel, .ng-uk-root.ng-uk-collapsed .ng-uk-bar{display:none} .ng-uk-root.ng-uk-collapsed .ng-uk-preview-box{flex:0 0 26px;min-height:26px;margin-bottom:6px} .ng-uk-help{position:fixed;z-index:10000;max-width:320px;background:#1b1b1f;border:1px solid #e8c91a;border-radius:6px;color:#c8c8d0;font:11px/1.5 monospace;padding:10px 12px;box-shadow:0 4px 16px rgba(0,0,0,.6);white-space:pre-wrap} .ng-uk-help-title{color:#e8c91a;font-weight:bold;letter-spacing:.06em;margin-bottom:5px} .ng-uk-image-area{flex:1 1 auto;min-height:80px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden} .ng-uk-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;display:block} .ng-uk-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#55555e;font:11px monospace;letter-spacing:.08em;pointer-events:none} .ng-uk-scrub{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(0,0,0,.5);cursor:pointer;z-index:5;transition:height 80ms ease} .ng-uk-scrub:hover{height:10px} .ng-uk-scrub-fill{height:100%;width:0%;background:#e67e22;pointer-events:none} .ng-uk-scrub.ng-uk-paused .ng-uk-scrub-fill{background:#707070} .ng-uk-panel-grip{flex:0 0 5px;background:transparent;cursor:ns-resize;position:relative;z-index:4} .ng-uk-panel-grip::after{content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:26px;height:2px;background:#3a3a40;border-radius:1px} .ng-uk-panel-grip:hover::after{background:#6a6a72} .ng-uk-panel{flex:0 0 auto;height:140px;min-height:60px;margin:0 6px;background:#17171a;border:1px solid #26262b;border-radius:8px;font:11px monospace;color:#b0b0b0;display:flex;flex-direction:column;overflow:hidden} .ng-uk-panel-header{display:flex;justify-content:space-between;align-items:center;padding:4px 10px;gap:8px;background:#1e1e22;border-bottom:1px solid #2a2a2e} .ng-uk-header-left{display:flex;align-items:center;gap:8px} .ng-uk-panel-title{color:#a0a0a8;font-size:10px;letter-spacing:.1em;text-transform:uppercase} .ng-uk-panel-summary{color:#707078;font-size:10px} .ng-uk-graphs-grid{display:flex;align-items:stretch;padding:6px 6px 7px;gap:6px;flex:1 1 auto;min-height:0;box-sizing:border-box} .ng-uk-graph-cell{flex:1 1 0;min-width:0;display:flex;flex-direction:column;background:#101013;border:1px solid #1e1e22;border-radius:4px;overflow:hidden} .ng-uk-graph-canvas{flex:1 1 auto;min-height:0;width:100%;display:block} .ng-uk-graph-head{flex:0 0 auto;display:flex;justify-content:space-between;align-items:baseline;padding:3px 6px 2px;background:#151518;border-bottom:1px solid #1e1e22;font-size:10px;line-height:1.1;gap:4px} .ng-uk-graph-label{color:#707078;letter-spacing:.05em;flex:0 0 auto} .ng-uk-graph-value{color:#b0b0b0;font-size:10px;text-align:right;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ng-uk-spec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid #2a2a2e;background:#131316} .ng-uk-spec-canvas{display:block;width:100%;height:44px} .ng-uk-audio-btn{background:#26262b;color:#707070;border:1px solid #333338;border-radius:4px;font-size:11px;line-height:1;padding:1px 4px;cursor:pointer} .ng-uk-audio-btn:hover{background:#333338;color:#b0b0b0} .ng-uk-audio-btn.ng-uk-audio-on{color:#e67e22;border-color:#e67e22} .ng-uk-bar{flex:0 0 auto;display:flex;flex-direction:column;gap:3px;padding:5px 10px 7px;margin:6px 6px 6px;background:#17171a;border:1px solid #26262b;border-radius:8px} .ng-uk-bar-row{display:flex;justify-content:space-between;font:10px monospace;color:#707078} .ng-uk-bar-canvas{display:block;width:100%;height:14px;border-radius:7px}`;
+const CSS = `
+.ng-uk-root{width:100%;height:100%;display:flex;flex-direction:column;gap:4px;overflow:hidden;box-sizing:border-box;
+  font:12px Arial,sans-serif;color:var(--input-text,#ddd);user-select:none}
+.ng-uk-tools{flex:0 0 22px;display:flex;gap:4px}
+.ng-uk-bar,.ng-uk-btn{height:22px;box-sizing:border-box;border-radius:11px;
+  background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666)}
+.ng-uk-bar{position:relative;flex:1;min-width:0;overflow:hidden}
+.ng-uk-bar-fill{position:absolute;inset:0 auto 0 0;width:0;opacity:.35;transition:width .15s}
+.ng-uk-bar-row{position:relative;display:flex;justify-content:space-between;gap:6px;padding:0 9px;line-height:20px;white-space:nowrap}
+.ng-uk-bar-row span:first-child{overflow:hidden;text-overflow:ellipsis}
+.ng-uk-btn{flex:none;min-width:26px;padding:0 6px;color:var(--descrip-text,#999);font:12px Arial,sans-serif;cursor:pointer}
+.ng-uk-btn.ng-uk-on{color:var(--input-text,#fff);border-color:#89b}
+.ng-uk-image-area{flex:1 1 auto;min-height:80px;position:relative;overflow:hidden;background:rgba(0,0,0,.3);border-radius:6px}
+.ng-uk-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;display:block}
+img.ng-uk-img:not([src]){visibility:hidden}
+.ng-uk-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--descrip-text,#777);pointer-events:none}
+.ng-uk-scrub{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.5);cursor:pointer;z-index:5}
+.ng-uk-scrub:hover{height:8px}
+.ng-uk-scrub-fill{height:100%;width:0;background:#89b;pointer-events:none}
+.ng-uk-scrub.ng-uk-paused .ng-uk-scrub-fill{background:#777}
+.ng-uk-panel-grip{flex:0 0 5px;cursor:ns-resize}
+.ng-uk-panel{flex:0 0 auto;height:140px;min-height:60px;display:flex;flex-direction:column;overflow:hidden;
+  background:rgba(0,0,0,.2);border-radius:6px;font-size:10px}
+.ng-uk-panel-header,.ng-uk-graph-head{flex:0 0 auto;display:flex;justify-content:space-between;gap:4px;padding:2px 6px;color:var(--descrip-text,#999)}
+.ng-uk-graphs-grid{display:flex;gap:4px;flex:1 1 auto;min-height:0}
+.ng-uk-graph-cell{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.ng-uk-graph-canvas{flex:1 1 auto;min-height:0;width:100%;display:block}
+.ng-uk-graph-value{flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ng-uk-spec{flex:0 0 auto}
+.ng-uk-spec-canvas{display:block;width:100%;height:36px}
+.ng-uk-root.ng-uk-nographs .ng-uk-panel,.ng-uk-root.ng-uk-nographs .ng-uk-panel-grip,
+.ng-uk-root.ng-uk-collapsed .ng-uk-image-area,.ng-uk-root.ng-uk-collapsed .ng-uk-panel,
+.ng-uk-root.ng-uk-collapsed .ng-uk-panel-grip{display:none}
+.ng-uk-help{position:fixed;z-index:10000;max-width:320px;background:var(--comfy-menu-bg,#222);border:1px solid var(--border-color,#666);
+  border-radius:6px;color:var(--input-text,#ccc);font:11px/1.5 Arial,sans-serif;padding:10px 12px;white-space:pre-wrap}
+.ng-uk-help-title{font-weight:bold;margin-bottom:5px}
+`;
+
+// hidden behind ⋯ while they sit at these values
+const ADVANCED = {
+    steps_to_run: -1, eta: 0.5, sampler_mode: "standard", bongmath: true, decode: true, tiled_decode: false,
+    preview_fps: 12, preview: true, preview_max_res: 1024, preview_frames: 1, preview_jpeg_quality: 80,
+    preview_tiny_vae: "none",
+};
 
 function ensureStyles() {
     if (document.getElementById(STYLE_ID)) return;
@@ -105,6 +148,7 @@ function drawGridlines(ctx, W, H, padX, padY) {
 }
 
 function drawSigmaDeltaGraph(canvas, sigmas, deltas, step, totalSteps, hoverStep, dbCurve, lockedStep) {
+    if (!canvas.clientWidth) return;
     const { ctx, W, H } = syncCanvasDPR(canvas);
     const padX = GRAPH_PAD_X, padY = 3;
     const iW = W - 2 * padX, iH = H - 2 * padY;
@@ -239,6 +283,7 @@ function drawSigmaDeltaGraph(canvas, sigmas, deltas, step, totalSteps, hoverStep
 }
 
 function drawLineGraph(canvas, values, totalSteps) {
+    if (!canvas.clientWidth) return;
     const { ctx, W, H } = syncCanvasDPR(canvas);
     const padX = GRAPH_PAD_X, padY = 3;
     const iW = W - 2 * padX, iH = H - 2 * padY;
@@ -268,124 +313,29 @@ function drawLineGraph(canvas, values, totalSteps) {
     ctx.stroke();
 }
 
-// ---------- WebGPU progress bar ----------
-const WGSL = `struct U { res: vec2<f32>, t: f32, p: f32, col: vec4<f32> }; @group(0) @binding(0) var<uniform> u: U; @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)); return vec4<f32>(pos[i], 0.0, 1.0); } fn sdBox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 { let q = abs(p) - b + vec2<f32>(r, r); return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r; } @fragment fn fs(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> { let hs = u.res * 0.5; let r = hs.y; let d = sdBox(fc.xy - hs, hs - vec2<f32>(1.0, 1.0), r - 1.0); let aa = 1.0 - smoothstep(-1.0, 1.0, d); if (aa <= 0.0) { return vec4<f32>(0.0, 0.0, 0.0, 0.0); } let x = fc.x / u.res.x; let vy = fc.y / u.res.y; let fillMask = 1.0 - smoothstep(u.p - 0.003, u.p + 0.003, x); let flow = 0.5 + 0.5 * sin((x * 10.0 - u.t * 1.6) * 3.14159); let sheen = 1.0 - abs(vy * 2.0 - 1.0); let fillCol = u.col.rgb * (0.62 + 0.38 * flow) * (0.78 + 0.32 * sheen); let edge = exp(-abs(x - u.p) * 45.0) * step(0.002, u.p) * (1.0 - step(0.999, u.p)); let rgb = mix(vec3<f32>(0.07, 0.07, 0.08), fillCol, fillMask) + u.col.rgb * edge * 0.55; return vec4<f32>(rgb * aa, aa); }`;
-
-let _gpuPromise = null;
-function getGPU() {
-    if (_gpuPromise) return _gpuPromise;
-    _gpuPromise = (async () => {
-        try {
-            if (!navigator.gpu) return null;
-            const adapter = await navigator.gpu.requestAdapter();
-            if (!adapter) return null;
-            const device = await adapter.requestDevice();
-            const format = navigator.gpu.getPreferredCanvasFormat();
-            const module = device.createShaderModule({ code: WGSL });
-            const pipeline = device.createRenderPipeline({
-                layout: "auto",
-                vertex: { module, entryPoint: "vs" },
-                fragment: { module, entryPoint: "fs", targets: [{ format }] },
-                primitive: { topology: "triangle-list" },
-            });
-            return { device, format, pipeline };
-        } catch (err) {
-            console.warn("[Nougan.UltimateKSampler] WebGPU unavailable, using 2D bar:", err);
-            return null;
-        }
-    })();
-    return _gpuPromise;
-}
-
-const PHASE_COLORS = {            // rgb 0..1
-    idle:     [0.44, 0.44, 0.46],
-    sampling: [0.90, 0.49, 0.13],
-    decoding: [0.47, 0.78, 0.86],
-    done:     [0.40, 0.80, 0.50],
-};
+// ---------- progress pill ----------
+const PHASE_COLORS = { idle: "#777", sampling: "#89b", decoding: "#7ac", done: "#6a8" };
 
 function createProgressBar(parent) {
     const wrap = el("div", "ng-uk-bar", parent);
+    const fill = el("div", "ng-uk-bar-fill", wrap);
     const row = el("div", "ng-uk-bar-row", wrap);
     const left = el("span", "", row);
     const right = el("span", "", row);
-    const canvas = el("canvas", "ng-uk-bar-canvas", wrap);
     left.textContent = "idle";
-    right.textContent = "";
-    const st = { p: 0, target: 0, phase: "idle", gpu: null, ctx: null, buf: null, bind: null, raf: null, alive: true };
-    const uni = new Float32Array(8);
-    function fit() {
-        const dpr = window.devicePixelRatio || 1;
-        const w = Math.max(1, Math.round((canvas.clientWidth || 200) * dpr));
-        const h = Math.max(1, Math.round((canvas.clientHeight || 14) * dpr));
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    }
-    function draw2d(t) {
-        const c = st.ctx2d || (st.ctx2d = canvas.getContext("2d"));
-        const { width: W, height: H } = canvas;
-        c.clearRect(0, 0, W, H);
-        c.fillStyle = "#121214";
-        c.beginPath(); c.roundRect(0, 0, W, H, H / 2); c.fill();
-        const col = PHASE_COLORS[st.phase].map(v => Math.round(v * 255));
-        c.save(); c.beginPath(); c.roundRect(0, 0, W, H, H / 2); c.clip();
-        const a = 0.75 + 0.25 * Math.sin(t * 3);
-        c.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${a})`;
-        c.fillRect(0, 0, W * st.p, H);
-        c.restore();
-    }
-    function drawGpu(t) {
-        const { device, pipeline } = st.gpu;
-        const col = PHASE_COLORS[st.phase];
-        uni[0] = canvas.width; uni[1] = canvas.height; uni[2] = t; uni[3] = st.p;
-        uni[4] = col[0]; uni[5] = col[1]; uni[6] = col[2]; uni[7] = 1;
-        device.queue.writeBuffer(st.buf, 0, uni);
-        const enc = device.createCommandEncoder();
-        const pass = enc.beginRenderPass({
-            colorAttachments: [{
-                view: st.ctx.getCurrentTexture().createView(),
-                clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store",
-            }],
-        });
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, st.bind);
-        pass.draw(3);
-        pass.end();
-        device.queue.submit([enc.finish()]);
-    }
-    function frame(ms) {
-        if (!st.alive) return;
-        st.raf = requestAnimationFrame(frame);
-        if (!canvas.isConnected || canvas.clientWidth === 0) return;     // node collapsed / off-screen
-        fit();
-        st.p += (st.target - st.p) * 0.18;                                // ease toward target
-        if (Math.abs(st.target - st.p) < 0.0005) st.p = st.target;
-        const t = ms / 1000;
-        try { st.gpu ? drawGpu(t) : draw2d(t); } catch (err) { st.gpu = null; }
-    }
-    getGPU().then((gpu) => {
-        if (!gpu || !st.alive) return;
-        try {
-            const ctx = canvas.getContext("webgpu");
-            ctx.configure({ device: gpu.device, format: gpu.format, alphaMode: "premultiplied" });
-            const buf = gpu.device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-            const bind = gpu.device.createBindGroup({
-                layout: gpu.pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }],
-            });
-            st.gpu = gpu; st.ctx = ctx; st.buf = buf; st.bind = bind;
-        } catch (err) { st.gpu = null; }
-    });
-    st.raf = requestAnimationFrame(frame);
+    let phase = "idle";
+    const width = (p) => { fill.style.width = `${Math.max(0, Math.min(1, p)) * 100}%`; };
     return {
-        set(value, max) { if (max > 0) st.target = Math.max(0, Math.min(1, value / max)); },
+        set(value, max) { if (max > 0) width(value / max); },
         phase(name) {
             if (!PHASE_COLORS[name]) return;
-            st.phase = name;
-            if (name === "idle") { st.target = 0; st.p = 0; }
-            if (name === "decoding" || name === "done") st.target = 1;
+            phase = name;
+            fill.style.background = PHASE_COLORS[name];
+            if (name === "idle") width(0);
+            if (name === "decoding" || name === "done") width(1);
         },
-        text(l, r) { left.textContent = l; right.textContent = r ?? ""; },
-        get current() { return st.phase; },
-        destroy() { st.alive = false; if (st.raf != null) cancelAnimationFrame(st.raf); try { st.buf?.destroy(); } catch {} },
+        text(l, r) { left.textContent = l; right.textContent = r ?? ""; wrap.title = `${l} ${r ?? ""}`; },
+        get current() { return phase; },
     };
 }
 
@@ -489,15 +439,21 @@ app.registerExtension({
             const node = this;
             const root = el("div", "ng-uk-root");
 
-            // Boxed preview region with its own titlebar + minimize button
-            const previewBox = el("div", "ng-uk-preview-box", root);
-            const previewBar = el("div", "ng-uk-preview-titlebar", previewBox);
-            const previewLabel = el("span", "ng-uk-preview-label", previewBar);
-            previewLabel.textContent = "Preview";
-            const collapseBtn = el("button", "ng-uk-collapse-btn", previewBar);
-            collapseBtn.textContent = "\u2715";
-            collapseBtn.title = "Minimize preview";
-            const imageArea = el("div", "ng-uk-image-area", previewBox);
+            const tools = el("div", "ng-uk-tools", root);
+            node._ngBar = createProgressBar(tools);
+            const toolButton = (text, title) => {
+                const b = el("button", "ng-uk-btn", tools);
+                b.textContent = text;
+                b.title = title;
+                b.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+                b.addEventListener("mousedown", (ev) => ev.stopPropagation());
+                return b;
+            };
+            const audioBtn = toolButton("🔇", "Toggle preview audio");
+            const graphBtn = toolButton("📈", "Show / hide graphs");
+            const moreBtn = toolButton("⋯", "Show / hide all settings");
+            const collapseBtn = toolButton("▾", "Hide preview");
+            const imageArea = el("div", "ng-uk-image-area", root);
 
             let previewCollapsed = false;
             let expandedNodeH = null;
@@ -507,26 +463,25 @@ app.registerExtension({
                     const h = node.computeSize?.()?.[1];
                     if (Number.isFinite(h) && h > 40 && (expandedNodeH == null || h < expandedNodeH - 20)) return h;
                 } catch {}
-                return 44 + 30 + (node.widgets?.length ?? 0) * 24;   // titlebar + node title + widget rows
+                return 60 + (node.widgets?.filter((w) => !w.hidden).length ?? 0) * 24;
             }
             function applyCollapse(restoreSize = true) {
                 // class on the ROOT: image area, graphs panel and progress bar all hide
                 root.classList.toggle("ng-uk-collapsed", previewCollapsed);
-                collapseBtn.textContent = previewCollapsed ? "\u25A2" : "\u2715";
-                collapseBtn.title = previewCollapsed ? "Bring the preview back" : "Minimize preview";
+                collapseBtn.textContent = previewCollapsed ? "▸" : "▾";
+                collapseBtn.title = previewCollapsed ? "Show preview" : "Hide preview";
                 node.properties.ngUkPreviewCollapsed = previewCollapsed;
                 if (restoreSize) {
                     if (previewCollapsed) {
                         expandedNodeH = node.size?.[1] ?? null;
                         node.setSize([node.size[0], collapsedHeight()]);
-                    } else if (expandedNodeH != null) {
-                        node.setSize([node.size[0], Math.max(expandedNodeH, 460)]);
+                    } else {
+                        node.setSize([node.size[0], Math.max(expandedNodeH ?? 0, node.computeSize()[1])]);
                         expandedNodeH = null;
                     }
                 }
                 node.graph?.change?.();
             }
-            collapseBtn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
             collapseBtn.addEventListener("click", (ev) => {
                 ev.preventDefault(); ev.stopPropagation();
                 previewCollapsed = !previewCollapsed;
@@ -572,9 +527,6 @@ app.registerExtension({
             const headerTitle = el("span", "ng-uk-panel-title", headerLeft);
             headerTitle.textContent = "Preview";
             let audioMuted = true;
-            const audioBtn = el("button", "ng-uk-audio-btn", headerLeft);
-            audioBtn.textContent = "🔇";
-            audioBtn.title = "Toggle preview audio";
             audioBtn.style.display = "none";
             const headerSummary = el("span", "ng-uk-panel-summary", header);
             headerSummary.textContent = "idle";
@@ -603,7 +555,36 @@ app.registerExtension({
                 document.addEventListener("mouseup", up);
             });
 
+            let showAll = false;
+            // apply a layout change and grow / shrink the node by exactly that much
+            const resizeBy = (change) => {
+                const before = node.computeSize()[1];
+                change();
+                node.setSize([node.size[0], node.size[1] + node.computeSize()[1] - before]);
+                node.graph?.setDirtyCanvas?.(true, true);
+            };
+            const applyGraphs = () => {
+                root.classList.toggle("ng-uk-nographs", !node.properties.ngUkGraphs);
+                graphBtn.classList.toggle("ng-uk-on", !!node.properties.ngUkGraphs);
+            };
+            applyGraphs();
+            graphBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                resizeBy(() => { node.properties.ngUkGraphs = !node.properties.ngUkGraphs; applyGraphs(); });
+                requestAnimationFrame(() => redrawGraphs());
+                node.graph?.change?.();
+            });
+            moreBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                resizeBy(() => {
+                    showAll = !showAll;
+                    moreBtn.classList.toggle("ng-uk-on", showAll);
+                    applyWidgetVisibility();
+                });
+            });
+
             chainCallback(node, "onConfigure", function () {
+                applyGraphs();
                 if (typeof node.properties?.ngUkPanelH === "number") panel.style.height = node.properties.ngUkPanelH + "px";
                 if (node.properties?.ngUkPreviewCollapsed) {
                     previewCollapsed = true;
@@ -644,13 +625,18 @@ app.registerExtension({
                 w.hidden = false;
                 return true;
             };
-            function refreshInputWidgets() {
+            function applyWidgetVisibility() {
                 let changed = false;
-                for (const [inputName, widgetNames] of WIDGET_INPUT_MAP) {
-                    const connected = inputConnected(inputName);
-                    for (const wn of widgetNames) changed = setWidgetHidden(wn, connected) || changed;
+                const replaced = new Set(WIDGET_INPUT_MAP.filter(([i]) => inputConnected(i)).flatMap(([, names]) => names));
+                for (const w of node.widgets || []) {
+                    const linked = node.inputs?.some((i) => i.widget?.name === w.name && i.link != null);
+                    const tucked = !showAll && !linked && w.name in ADVANCED && w.value === ADVANCED[w.name];
+                    changed = setWidgetHidden(w.name, replaced.has(w.name) || tucked) || changed;
                 }
-                if (changed && !previewCollapsed) {
+                return changed;
+            }
+            function refreshInputWidgets() {
+                if (applyWidgetVisibility() && !previewCollapsed) {
                     const min = node.computeSize();           // grow if widgets came back; never shrink the user's size
                     if (node.size[1] < min[1]) node.setSize([node.size[0], min[1]]);
                     node.graph?.setDirtyCanvas?.(true, true);
@@ -697,7 +683,7 @@ app.registerExtension({
                 visibleVideo.muted = audioMuted;
                 pendingVideo.muted = true;
                 audioBtn.textContent = audioMuted ? "🔇" : "🔊";
-                audioBtn.classList.toggle("ng-uk-audio-on", !audioMuted);
+                audioBtn.classList.toggle("ng-uk-on", !audioMuted);
             }
             audioBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
             audioBtn.addEventListener("click", (ev) => {
@@ -766,7 +752,7 @@ app.registerExtension({
             function drawSpec(force) {
                 const idx = activeStepIdx();
                 const im = stepSpecImgs[idx] || stepSpecImgs[lastCurrentStep];
-                if (!im) return;
+                if (!im || !specCanvas.clientWidth) return;
                 const W = specCanvas.clientWidth || specCanvas.width;
                 const px = clipDurationMs() > 0 ? Math.round(getProgress() * W) : -1;
                 const key = im.src.length + ":" + idx + ":" + px + ":" + W;
@@ -794,7 +780,7 @@ app.registerExtension({
                     if (!specShown) {
                         specShown = true;
                         specWrap.style.display = "";
-                        if (!specBumped && typeof node.properties?.ngUkPanelH !== "number") {
+                        if (!specBumped && panel.offsetHeight && typeof node.properties?.ngUkPanelH !== "number") {
                             specBumped = true;
                             panel.style.height = (panel.offsetHeight + 60) + "px";
                         }
@@ -1068,6 +1054,12 @@ app.registerExtension({
                 }
             }
 
+            function redrawGraphs() {
+                drawSigmaDeltaGraph(sdRow.canvas, cachedSigmas, history.delta, lastCurrentStep, totalSteps, hoverStep, cachedDbCurve, lockedStep);
+                drawLineGraph(timeRow.canvas, history.stepMs, totalSteps);
+                drawSpec(true);
+            }
+
             // ---- scrub bar / tick loop ----
             let scrubRafId = null;
             function tickScrub() {
@@ -1155,12 +1147,11 @@ app.registerExtension({
             };
             document.addEventListener("keydown", onKey, true);
 
-            node._ngBar = createProgressBar(root);
             bars.add(node);
             addMiddleClickPan(root);
             addWheelPassthrough(root);
-            node.addDOMWidget("preview", "ng_uk_preview", root, { serialize: false, getMinHeight: () => previewCollapsed ? 40 : 380 });
-            node.setSize([Math.max(node.size?.[0] ?? 440, 440), Math.max(node.size?.[1] ?? 940, 940)]);
+            node.addDOMWidget("preview", "ng_uk_preview", root, { serialize: false, getMinHeight: () => previewCollapsed ? 30 : 240 + (node.properties.ngUkGraphs ? 150 : 0) });
+            node.setSize([Math.max(node.size?.[0] ?? 340, 340), node.computeSize()[1]]);
 
             // ---- incoming data ----
             const handler = (data) => {
@@ -1228,7 +1219,6 @@ app.registerExtension({
             chainCallback(node, "onRemoved", function () {
                 mirrors.delete(node);
                 bars.delete(node);
-                node._ngBar?.destroy();
                 document.removeEventListener("keydown", onKey, true);
                 node._ngHandler = null;
                 resetFrames();
@@ -1239,7 +1229,7 @@ app.registerExtension({
 
         // ---- yellow ? badge on the node title bar (Kijai-style node help) ----
         const HELP_TEXT = (nodeData?.description || "Nougan Ultimate KSampler")
-            + "\n\nLive Model-Preview-Override panel (vendored from KJNodes) with animated previews, sigma/delta graphs, step timing and audio spectrogram, plus a WebGPU progress bar along the bottom. The \u2715 on the preview box minimizes the whole panel."
+            + "\n\nThe toolbar shows progress. 📈 opens the sigma/delta, step time and spectrogram graphs, ⋯ shows every setting (ones you changed stay visible), ▾ hides the preview."
             + "\n\nOne node for everything, MiniMax H3 included. CFG is a number: 0 = CFG-free (positive-only, half the per-step cost) — use 0 for distilled models like H3. No negative wired? It silently runs positive-only at any cfg."
             + "\n\nOptional advanced inputs win over the widgets they replace: guider (carries model + conditioning; cfg/positive/negative ignored), noise (replaces seed), sampler (replaces sampler_name), sigmas (replaces scheduler/steps/denoise). Without a guider, connect model + positive and it builds BasicGuider/CFGGuider for you."
             + "\n\nsteps_to_run = chainsampling (first N steps, stop partially denoised). 'clown: ' samplers need RES4LYF and model + positive; eta/sampler_mode/bongmath/options apply there, and cfg 0 becomes 1.0.";
@@ -1255,7 +1245,7 @@ app.registerExtension({
             ctx.save();
             ctx.beginPath();
             ctx.arc(bx, by, BADGE_R, 0, Math.PI * 2);
-            ctx.fillStyle = "#e8c91a";
+            ctx.fillStyle = "#777";
             ctx.fill();
             ctx.fillStyle = "#1a1a1a";
             ctx.font = "bold 11px monospace";

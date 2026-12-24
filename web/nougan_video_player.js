@@ -1,11 +1,9 @@
 // Nougan in-node video player.
 //
-// Replaces the browser's native <video controls>. The native bar crams play, time, scrub,
-// volume and menu buttons into one strip (so they pile onto the scrubber when the node is
-// narrow), and its volume popup fights with the canvas, which is where the glitching comes from.
+// Replaces the browser's native <video controls> with one slim row of pills, so nothing piles up on
+// a narrow node and no volume popup fights the canvas. Pointer / key / wheel events stay off it.
 //
-// This one puts the scrubber on its own full-width row and the buttons on a row below it,
-// handles volume itself, and keeps pointer / keyboard / wheel events off the canvas.
+//   [▶] [ scrub · time ] [🔊] [volume] [⛶]
 //
 //   const player = createNouganPlayer({ onLayout: () => resizeNode() });
 //   panel.appendChild(player.el);
@@ -17,44 +15,25 @@
 const STYLE_ID = "nougan-player-style";
 
 const CSS = `
-.nvs-player{--nvs-accent:var(--nougan-theme-frame,var(--p-primary-color,#e67e22));--nvs-fg:var(--input-text,#d4d4d4);
-  --nvs-dim:var(--descrip-text,#8a8a8a);--nvs-track:var(--border-color,#3a3a3a);
-  display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;margin-top:6px;outline:none;
-  color:var(--nvs-fg);font:11px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none}
-.nvs-stage{position:relative;background:#000;border-radius:6px;overflow:hidden;line-height:0;cursor:pointer}
+.nvs-player{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;outline:none;
+  color:var(--input-text,#ddd);font:11px Arial,sans-serif;user-select:none}
+.nvs-stage{position:relative;background:#000;border-radius:8px;overflow:hidden;line-height:0;cursor:pointer}
 .nvs-video{display:block;width:100%;max-height:360px;object-fit:contain;background:#000}
-.nvs-big{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;
-  background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;pointer-events:none}
-.nvs-big svg{width:18px;height:18px;fill:#fff;margin-left:3px}
-.nvs-paused .nvs-big{display:flex}
-
-.nvs-controls{display:flex;flex-direction:column;gap:5px;padding:0 2px}
-.nvs-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.nvs-btn{flex:none;width:26px;height:24px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;
-  background:transparent;color:var(--nvs-dim);border:1px solid transparent;border-radius:4px}
-.nvs-btn:hover{color:var(--nvs-fg);background:rgba(127,127,127,.16)}
-.nvs-btn:focus-visible{outline:1px solid var(--nvs-accent)}
-.nvs-btn svg{width:14px;height:14px;fill:currentColor}
-.nvs-time{flex:none;color:var(--nvs-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
-.nvs-spacer{flex:1 1 auto}
-
-.nvs-range{-webkit-appearance:none;appearance:none;display:block;height:14px;margin:0;padding:0;background:transparent;cursor:pointer}
-.nvs-seek{width:100%}
-.nvs-vol{flex:none;width:72px}
-.nvs-range:focus{outline:none}
-.nvs-range::-webkit-slider-runnable-track{height:4px;border-radius:2px;
-  background:linear-gradient(to right,var(--nvs-accent) var(--p,0%),var(--nvs-track) var(--p,0%))}
-.nvs-range::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;margin-top:-3.5px;border-radius:50%;
-  background:var(--nvs-fg);border:none}
-.nvs-range::-moz-range-track{height:4px;border-radius:2px;background:var(--nvs-track)}
-.nvs-range::-moz-range-progress{height:4px;border-radius:2px;background:var(--nvs-accent)}
-.nvs-range::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--nvs-fg);border:none}
-.nvs-range:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--nvs-accent)}
-
-.nvs-msg{padding:4px 6px;color:#e5534b;font-size:10px}
-
-.nvs-player:fullscreen{background:#000;justify-content:center;padding:16px;margin:0}
-.nvs-player:fullscreen .nvs-video{max-height:calc(100vh - 110px)}
+.nvs-controls{display:flex;gap:4px}
+.nvs-btn,.nvs-pill{box-sizing:border-box;height:22px;border-radius:11px;
+  background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666)}
+.nvs-btn{flex:none;width:28px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;color:inherit}
+.nvs-btn:hover,.nvs-btn:focus-visible,.nvs-pill:focus-within{border-color:#89b}
+.nvs-btn svg{width:11px;height:11px;fill:currentColor}
+.nvs-pill{position:relative;overflow:hidden;
+  background-image:linear-gradient(to right,rgba(136,153,187,.35) var(--p,0%),transparent var(--p,0%))}
+.nvs-seek{flex:1;min-width:0}
+.nvs-vol{flex:none;width:44px}
+.nvs-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:none}
+.nvs-time{display:block;text-align:center;line-height:20px;white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none}
+.nvs-msg{padding:0 6px;color:#e5534b;font-size:10px}
+.nvs-player:fullscreen{background:#000;justify-content:center;padding:16px}
+.nvs-player:fullscreen .nvs-video{max-height:calc(100vh - 70px)}
 `;
 
 const ICON = {
@@ -88,7 +67,7 @@ const fmt = (t) => {
 export function createNouganPlayer({ muted = true, loop = true, onLayout = null } = {}) {
     ensureStyle();
 
-    const el = mk("div", "nvs-player nvs-paused");
+    const el = mk("div", "nvs-player");
     el.tabIndex = 0;
     el.style.display = "none";
 
@@ -101,17 +80,15 @@ export function createNouganPlayer({ muted = true, loop = true, onLayout = null 
     video.playsInline = true;
     video.preload = "auto";
     video.controls = false;
-    const big = mk("div", "nvs-big");
-    big.innerHTML = ICON.play;
-    stage.append(video, big);
+    stage.title = "Click to play / pause · double-click for fullscreen";
+    stage.append(video);
 
-    // ---- controls: scrubber on its own row, buttons on the row under it ----
+    // ---- controls: one row of pills ----
     const controls = mk("div", "nvs-controls");
-    const seek = mk("input", "nvs-range nvs-seek");
+    const seek = mk("input", "nvs-range");
     seek.type = "range"; seek.min = "0"; seek.max = "1000"; seek.step = "1"; seek.value = "0";
     seek.title = "Seek";
 
-    const bar = mk("div", "nvs-bar");
     const mkBtn = (icon, title) => {
         const b = mk("button", "nvs-btn");
         b.type = "button";
@@ -121,14 +98,16 @@ export function createNouganPlayer({ muted = true, loop = true, onLayout = null 
     };
     const playBtn = mkBtn(ICON.play, "Play / pause");
     const time = mk("span", "nvs-time", "0:00 / 0:00");
-    const spacer = mk("span", "nvs-spacer");
     const muteBtn = mkBtn(ICON.mute, "Mute / unmute");
-    const vol = mk("input", "nvs-range nvs-vol");
+    const vol = mk("input", "nvs-range");
     vol.type = "range"; vol.min = "0"; vol.max = "100"; vol.step = "1"; vol.value = "100";
-    vol.title = "Volume";
+    vol.title = "Volume (drag or scroll)";
     const fsBtn = mkBtn(ICON.fs, "Fullscreen");
-    bar.append(playBtn, time, spacer, muteBtn, vol, fsBtn);
-    controls.append(seek, bar);
+    const seekPill = mk("div", "nvs-pill nvs-seek");
+    seekPill.append(time, seek);
+    const volPill = mk("div", "nvs-pill nvs-vol");
+    volPill.append(vol);
+    controls.append(playBtn, seekPill, muteBtn, volPill, fsBtn);
 
     const msg = mk("div", "nvs-msg");
     msg.style.display = "none";
@@ -139,7 +118,7 @@ export function createNouganPlayer({ muted = true, loop = true, onLayout = null 
     let raf = 0;
     const setFill = (inp) => {
         const span = Number(inp.max) - Number(inp.min) || 1;
-        inp.style.setProperty("--p", `${((Number(inp.value) - Number(inp.min)) / span) * 100}%`);
+        inp.parentElement.style.setProperty("--p", `${((Number(inp.value) - Number(inp.min)) / span) * 100}%`);
     };
     function paint() {
         const dur = video.duration;
@@ -154,7 +133,6 @@ export function createNouganPlayer({ muted = true, loop = true, onLayout = null 
     }
     function paintPlay() {
         playBtn.innerHTML = video.paused ? ICON.play : ICON.pause;
-        el.classList.toggle("nvs-paused", video.paused);
     }
     function paintVol() {
         const silent = video.muted || video.volume === 0;

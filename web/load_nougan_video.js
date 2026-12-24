@@ -3,8 +3,10 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const NODE = "NouganLoadVideo";
-const ACCENT = "#a855f7";
+const ACCENT = "#89b";
 const MIN_CROP_PX = 16;
+const EDITOR_OPEN_H = 392;
+const EDITOR_CLOSED_H = 134;
 const PREVIEW_ENDPOINT = "/nougan/load_video/preview";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -28,48 +30,39 @@ const WATCH_WIDGETS = [
 ];
 
 const CSS = `
-.nlv{display:flex;flex-direction:column;gap:6px;width:100%;height:100%;box-sizing:border-box;padding:4px;
-  font:12px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--input-text,#ddd);outline:none;user-select:none}
+.nlv{display:flex;flex-direction:column;gap:4px;width:100%;height:100%;box-sizing:border-box;
+  font:12px Arial,sans-serif;color:var(--input-text,#ddd);outline:none;user-select:none}
 .nlv *{box-sizing:border-box}
-.nlv-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nlv [hidden]{display:none!important}
+.nlv-head{flex:none;display:flex;align-items:center;gap:6px;width:100%;height:22px;padding:0 8px;cursor:pointer;text-align:left;
+  background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666);border-radius:6px;color:var(--input-text,#ddd);font:12px Arial,sans-serif}
+.nlv-head:hover{border-color:${ACCENT}}
+.nlv-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .nlv-grow{flex:1 1 auto;min-width:0}
-.nlv-btn,.nlv select{background:var(--comfy-input-bg,#2a2a31);color:var(--input-text,#ddd);
-  border:1px solid var(--border-color,#4a4a55);border-radius:5px;padding:3px 7px;font:inherit;cursor:pointer}
-.nlv-btn:hover,.nlv select:hover{border-color:${ACCENT}}
-.nlv-btn.on{background:${ACCENT};border-color:${ACCENT};color:#fff}
-.nlv-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9}
-.nlv-dim{opacity:.72;font-size:11px;white-space:nowrap}
-.nlv-stage{position:relative;flex:1 1 auto;min-height:175px;background:#08080b;border-radius:6px;
-  overflow:hidden;touch-action:none;cursor:crosshair}
+.nlv-btn{height:22px;border-radius:11px;background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666);color:var(--input-text,#ddd);font:12px Arial,sans-serif;padding:0 9px;cursor:pointer}
+.nlv-btn:hover{border-color:${ACCENT}}
+.nlv-btn.on,.nlv-btn.primary{border-color:${ACCENT};background:rgba(136,153,187,.35)}
+.nlv-btn.stale{background:${ACCENT};color:#111}
+.nlv-btn:disabled{opacity:.5;cursor:default}
+.nlv-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nlv-dim{color:var(--descrip-text,#999);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nlv-stage{position:relative;flex:1 1 auto;min-height:175px;background:#000;border-radius:8px;overflow:hidden;touch-action:none;cursor:crosshair}
 .nlv-stage.drop{outline:2px dashed ${ACCENT};outline-offset:-4px}
-.nlv-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#000}
-.nlv-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
-  padding:16px;color:#b8b8c6;pointer-events:none;white-space:pre-line}
-.nlv-crop{position:absolute;border:1.5px solid ${ACCENT};box-shadow:0 0 0 9999px rgba(0,0,0,.55);
-  cursor:move;touch-action:none}
-.nlv-crop::before{content:"";position:absolute;inset:0;pointer-events:none;
-  background:linear-gradient(to right,transparent 33.2%,rgba(255,255,255,.28) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.28) 66.6%,transparent 66.8%),
-  linear-gradient(to bottom,transparent 33.2%,rgba(255,255,255,.28) 33.3%,transparent 33.5%,transparent 66.5%,rgba(255,255,255,.28) 66.6%,transparent 66.8%)}
-.nlv-crop.full{border-color:rgba(255,255,255,.25);box-shadow:none}
-.nlv-crop.full::before{display:none}
-.nlv-handle{position:absolute;width:10px;height:10px;background:#fff;border:1.5px solid ${ACCENT};border-radius:2px}
+.nlv-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.nlv-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:#999;pointer-events:none;white-space:pre-line}
+.nlv-crop{position:absolute;border:1.5px solid ${ACCENT};box-shadow:0 0 0 9999px rgba(0,0,0,.5);cursor:move;touch-action:none}
+.nlv-crop.full{border-color:transparent;box-shadow:none}
+.nlv-handle{position:absolute;width:9px;height:9px;background:${ACCENT};border-radius:2px}
 .nlv-handle.nw{top:-5px;left:-5px;cursor:nwse-resize}
 .nlv-handle.ne{top:-5px;right:-5px;cursor:nesw-resize}
 .nlv-handle.sw{bottom:-5px;left:-5px;cursor:nesw-resize}
 .nlv-handle.se{bottom:-5px;right:-5px;cursor:nwse-resize}
-.nlv-trim{position:relative;height:26px;background:#1b1b22;border:1px solid var(--border-color,#454552);
-  border-radius:6px;cursor:pointer;touch-action:none}
-.nlv-trim-range{position:absolute;top:2px;bottom:2px;background:rgba(168,85,247,.28);
-  border-top:2px solid ${ACCENT};border-bottom:2px solid ${ACCENT}}
+.nlv-trim{position:relative;flex:none;height:22px;margin:0 5px;background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666);border-radius:6px;cursor:pointer;touch-action:none}
+.nlv-trim-range{position:absolute;top:0;bottom:0;background:rgba(136,153,187,.35)}
 .nlv-trim-play{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
-.nlv-btn.primary{background:${ACCENT};border-color:${ACCENT};color:#fff;font-weight:600}
-.nlv-btn.stale{animation:nlvpulse 1.4s ease-in-out infinite}
-.nlv-btn:disabled{opacity:.55;cursor:default;animation:none}
-@keyframes nlvpulse{0%,100%{box-shadow:0 0 0 0 rgba(168,85,247,0)}50%{box-shadow:0 0 0 3px rgba(168,85,247,.5)}}
-.nlv-prev{position:relative;flex:0 0 auto;height:190px;background:#08080b;border-radius:6px;overflow:hidden}
-.nlv-prev video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
-.nlv-t-handle{position:absolute;top:0;bottom:0;width:10px;margin-left:-5px;background:${ACCENT};
-  border-radius:3px;cursor:ew-resize;display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px}
+.nlv-prev{position:relative;flex:0 0 190px;background:#000;border-radius:8px;overflow:hidden}
+.nlv-prev video{display:block;width:100%;height:100%;object-fit:contain}
+.nlv-t-handle{position:absolute;top:-1px;bottom:-1px;width:8px;margin-left:-4px;background:${ACCENT};border-radius:3px;cursor:ew-resize;font-size:0}
 `;
 
 function ensureStyles() {
@@ -139,6 +132,7 @@ function installEditor(node) {
     loadedName: null,
     previewBusy: false,
     renderedKey: null,
+    hasResult: false, // the result box takes no space until Update has been pressed
   };
 
   const root = document.createElement("div");
@@ -228,6 +222,22 @@ function installEditor(node) {
 
   stage.append(video, cropBox, msg);
 
+  // Collapsible crop section header (aspect presets + stage + the four crop_* widgets)
+  const cropHead = document.createElement("button");
+  cropHead.type = "button";
+  cropHead.className = "nlv-head";
+  const cropArrow = document.createElement("span");
+  const cropTitle = document.createElement("span");
+  cropTitle.textContent = "Crop";
+  const cropInfo = document.createElement("span");
+  cropInfo.className = "nlv-dim nlv-grow";
+  cropHead.append(cropArrow, cropTitle, cropInfo);
+  cropHead.addEventListener("click", () => {
+    node.properties = node.properties || {};
+    node.properties.crop_open = !cropOpen();
+    applyCropOpen(true);
+  });
+
   // Trim bar
   const trimBar = document.createElement("div");
   trimBar.className = "nlv-trim";
@@ -294,7 +304,79 @@ function installEditor(node) {
   prevMsg.textContent = "Press “Update” to render the cropped / trimmed result";
   prevBox.append(prevVideo, prevMsg);
 
-  root.append(rowFile, rowAspect, stage, trimBar, rowTransport, rowPrev, prevBox);
+  // Collapsible header for everything under the crop section: result preview + ComfyUI's own player
+  const vidHead = document.createElement("button");
+  vidHead.type = "button";
+  vidHead.className = "nlv-head";
+  const vidArrow = document.createElement("span");
+  const vidTitle = document.createElement("span");
+  vidTitle.textContent = "Videos";
+  vidHead.append(vidArrow, vidTitle);
+  vidHead.addEventListener("click", () => setVideosOpen(!videosOpen()));
+
+  root.append(rowFile, cropHead, rowAspect, stage, trimBar, rowTransport, vidHead, rowPrev, prevBox);
+
+  const PREV_H = 212;
+  const videosOpen = () => !!node.properties?.videos_open;
+
+  // ComfyUI adds its own "video-preview" player for upload widgets, usually after the node is created.
+  function syncNativePreview() {
+    const w = getWidget(node, "video-preview");
+    if (!w) return;
+    w.hidden = !videosOpen();
+    w.options = w.options || {};
+    w.options.hidden = w.hidden;
+    if (w.hidden) w.element?.querySelector("video")?.pause();
+  }
+
+  const origAddDOMWidget = node.addDOMWidget;
+  node.addDOMWidget = function (name) {
+    const w = origAddDOMWidget.apply(this, arguments);
+    if (name === "video-preview") queueMicrotask(syncNativePreview);
+    return w;
+  };
+
+  function applyVideosOpen(resize) {
+    const open = videosOpen();
+    vidArrow.textContent = open ? "▾" : "▸";
+    rowPrev.hidden = prevBox.hidden = !(open && state.hasResult);
+    if (!open) prevVideo.pause();
+    syncNativePreview();
+    if (resize) {
+      node.setSize([node.size[0], node.computeSize()[1]]);
+      node.setDirtyCanvas?.(true, true);
+    }
+  }
+
+  function setVideosOpen(open) {
+    if (open === videosOpen()) return;
+    node.properties = node.properties || {};
+    node.properties.videos_open = open;
+    applyVideosOpen(true);
+  }
+
+  // Open/closed lives in node.properties so it is saved with the workflow. Closed by default.
+  const cropOpen = () => !!node.properties?.crop_open;
+
+  function applyCropOpen(resize) {
+    const open = cropOpen();
+    cropArrow.textContent = open ? "▾" : "▸";
+    rowAspect.hidden = stage.hidden = !open;
+    for (const name of CROP_WIDGETS) {
+      const w = getWidget(node, name);
+      if (!w) continue;
+      // a widget with a cable plugged into it must stay visible
+      const linked = (node.inputs || []).some((i) => i.widget?.name === name && i.link != null);
+      w.hidden = !open && !linked;
+      w.options = w.options || {};
+      w.options.hidden = w.hidden;
+    }
+    if (resize) {
+      node.setSize([node.size[0], node.computeSize()[1]]);
+      node.setDirtyCanvas?.(true, true);
+      if (open) requestAnimationFrame(syncCropOverlay);
+    }
+  }
 
   // The node lives inside a CSS-scaled canvas layer, so getBoundingClientRect() is in screen px while
   // style.left/top/width/height are in unscaled layout px. Everything below works in layout px and
@@ -390,6 +472,7 @@ function installEditor(node) {
     cropBox.style.height = `${Math.max(4, height).toFixed(1)}px`;
     const isFull = c.x === 0 && c.y === 0 && c.w === c.vw && c.h === c.vh;
     cropBox.classList.toggle("full", isFull);
+    cropInfo.textContent = isFull ? "full frame" : `${c.w}×${c.h} at ${c.x},${c.y}`;
   }
 
   function syncTrimBar() {
@@ -471,6 +554,10 @@ function installEditor(node) {
   }
 
   function clearPreview() {
+    if (state.hasResult) {
+      state.hasResult = false;
+      applyVideosOpen(true);
+    }
     prevVideo.pause();
     prevVideo.removeAttribute("src");
     prevVideo.load();
@@ -488,6 +575,10 @@ function installEditor(node) {
     const key = JSON.stringify(payload);
 
     state.previewBusy = true;
+    state.hasResult = true;
+    node.properties = node.properties || {};
+    node.properties.videos_open = true;
+    applyVideosOpen(true);
     btnUpdate.disabled = true;
     btnUpdate.classList.remove("stale");
     btnUpdate.textContent = "Rendering…";
@@ -579,13 +670,14 @@ function installEditor(node) {
     fileInput.value = "";
   });
 
-  stage.addEventListener("dragover", (e) => {
+  root.addEventListener("dragover", (e) => {
     e.preventDefault();
     stage.classList.add("drop");
   });
-  stage.addEventListener("dragleave", () => stage.classList.remove("drop"));
-  stage.addEventListener("drop", (e) => {
+  root.addEventListener("dragleave", () => stage.classList.remove("drop"));
+  root.addEventListener("drop", (e) => {
     e.preventDefault();
+    e.stopPropagation();                               // don't let ComfyUI also handle the file
     stage.classList.remove("drop");
     const f = e.dataTransfer?.files?.[0];
     if (f) uploadAndSelect(f);
@@ -830,12 +922,15 @@ function installEditor(node) {
     serialize: false,
     hideOnZoom: false,
   });
-  domWidget.computeSize = () => [360, 610];
+  domWidget.computeSize = () => [320, (cropOpen() ? EDITOR_OPEN_H : EDITOR_CLOSED_H) + (videosOpen() && state.hasResult ? PREV_H : 0)];
 
   const ensureNodeSize = () => {
     const need = node.computeSize?.() || [0, 0];
-    node.setSize([Math.max(node.size?.[0] || 0, 400, need[0]), Math.max(node.size?.[1] || 0, need[1])]);
+    node.setSize([Math.max(node.size?.[0] || 0, 340, need[0]), Math.max(node.size?.[1] || 0, need[1])]);
   };
+  applyCropOpen(false);
+  applyVideosOpen(false);
+  syncCropOverlay();
   ensureNodeSize();
 
   const origResize = node.onResize;
@@ -853,6 +948,8 @@ function installEditor(node) {
     const r = origConfigure ? origConfigure.apply(this, arguments) : undefined;
     const name = getWidget(node, "video")?.value;
     if (name && name !== state.loadedName) loadVideoPreview(name);
+    applyCropOpen(false);
+    applyVideosOpen(false);
     ensureNodeSize();
     syncCropOverlay();
     syncTrimBar();
@@ -893,4 +990,4 @@ app.registerExtension({
       return r;
     };
   },
-});
+});

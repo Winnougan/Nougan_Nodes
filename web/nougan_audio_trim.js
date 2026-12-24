@@ -17,8 +17,7 @@ import { api } from "../../scripts/api.js";
 const BUILD = "2026-11-18a";
 const NODE_NAME = "NouganAudioTrimLoader";
 const PANEL = "nga_panel";
-const PROP_HEAD = "Heading Waveform";
-const MIN_W = 380;
+const MIN_W = 320;
 const MIN_SEL = 0.01;        // shortest selectable span, seconds
 const BUCKETS = 1600;
 const HIT = 9;               // px grab radius of a trim handle
@@ -28,49 +27,30 @@ const AUDIO_EXT = /\.(mp3|wav|flac|ogg|oga|opus|m4a|aac|wma|aif|aiff|webm|mp4|mk
 // ── css (same palette as the other Nougan loaders) ─────────────────────────
 
 const CSS = `
-.nga-inner{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;padding:4px 2px 6px;
-  font:12px/1.4 "Inter","Segoe UI",sans-serif;color:#dfe3ea;overflow:visible;pointer-events:auto;
-  user-select:none;outline:none;}
+.nga-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
+  font:12px Arial,sans-serif;color:var(--input-text,#ddd);pointer-events:auto;user-select:none;outline:none;}
 .nga-inner *{box-sizing:border-box;}
-.nga-inner button{font:inherit;color:inherit;}
 .nga-inner>*{flex-shrink:0;}
-.nga-strip{display:flex;align-items:center;gap:8px;height:22px;}
-.nga-strip canvas{flex:0 0 64px;height:14px;border-radius:4px;background:#222;}
-.nga-status{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#9aa3b2;font-size:11px;}
-.nga-status.err{color:#f0616d;}
-.nga-section{border:1px solid #3a3a46;border-radius:6px;background:rgba(255,255,255,.02);overflow:hidden;}
-.nga-head{display:flex;align-items:center;gap:6px;padding:4px 6px;background:rgba(255,255,255,.045);
-  border-bottom:1px solid #3a3a46;}
-.nga-title{flex:1;background:transparent;border:none;outline:none;color:#e8b4ff;user-select:text;
-  font-weight:600;font-size:12px;padding:1px 2px;border-radius:3px;min-width:0;}
-.nga-title:focus{background:rgba(255,255,255,.07);}
-.nga-chev{cursor:pointer;color:#6b7280;user-select:none;width:14px;text-align:center;}
-.nga-body{display:flex;flex-direction:column;gap:6px;padding:6px;}
-.nga-body.nga-collapsed{display:none;}
-
-.nga-stage{position:relative;height:112px;border-radius:5px;overflow:hidden;background:#15151b;
-  border:1px solid #2f2f3a;}
-.nga-stage.drop{border-color:#7c3aed;box-shadow:0 0 0 2px rgba(124,58,237,.35);}
+.nga-status{padding:0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--descrip-text,#999);font-size:10px;}
+.nga-status:empty{display:none;}
+.nga-status.err{color:#c66;}
+.nga-body{display:flex;flex-direction:column;gap:4px;}
+.nga-stage{position:relative;height:72px;border-radius:8px;overflow:hidden;background:var(--comfy-input-bg,#222);}
+.nga-stage.drop{outline:2px dashed #89b;outline-offset:-3px;}
 .nga-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;}
-.nga-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:0 16px;
-  color:#6b7280;font-size:11.5px;pointer-events:none;}
-.nga-msg.err{color:#f0616d;}
-
-.nga-row{display:flex;align-items:center;gap:6px;min-height:24px;}
+.nga-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:0 16px;color:#777;pointer-events:none;}
+.nga-msg.err{color:#c66;}
+.nga-row{display:flex;align-items:center;gap:4px;}
 .nga-sp{flex:1;}
-.nga-btn{cursor:pointer;background:#1b1b23;color:#dfe3ea;border:1px solid #444;border-radius:4px;
-  padding:2px 9px;height:24px;font-size:12px;transition:border-color .12s,background .12s,color .12s;}
-.nga-btn:hover{border-color:#7c3aed;color:#e8b4ff;}
-.nga-btn.on{background:#7c3aed;border-color:#a78bfa;color:#fff;}
-.nga-btn.play{min-width:34px;font-weight:700;}
-.nga-time{font-variant-numeric:tabular-nums;color:#c9ced8;font-size:11.5px;white-space:nowrap;}
-.nga-lbl{color:#9aa3b2;font-size:11px;}
-.nga-in{width:78px;height:22px;background:#1b1b23;color:#dfe3ea;border:1px solid #444;border-radius:4px;
-  padding:0 6px;font:11.5px "Inter",sans-serif;font-variant-numeric:tabular-nums;text-align:center;
-  outline:none;user-select:text;}
-.nga-in:focus{border-color:#7c3aed;box-shadow:0 0 0 2px rgba(124,58,237,.2);}
-.nga-len{color:#e8b4ff;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap;}
-.nga-hint{color:#6b7280;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nga-inner .nga-btn{height:22px;border-radius:11px;background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666);color:var(--input-text,#ddd);font:12px Arial,sans-serif;padding:0 8px;cursor:pointer;}
+.nga-inner .nga-btn:hover{border-color:#89b;}
+.nga-inner .nga-btn.on{border-color:#89b;background:rgba(136,153,187,.35);}
+.nga-btn.play{min-width:30px;}
+.nga-time,.nga-len{font-variant-numeric:tabular-nums;font-size:11px;white-space:nowrap;color:var(--descrip-text,#999);}
+.nga-lbl{color:var(--descrip-text,#999);font-size:11px;}
+.nga-in{height:22px;border-radius:11px;background:var(--comfy-input-bg,#222);border:1px solid var(--border-color,#666);color:var(--input-text,#ddd);font:12px Arial,sans-serif;width:74px;min-width:0;padding:0 6px;text-align:center;outline:none;user-select:text;}
+.nga-in:focus{border-color:#89b;}
+.nga-hint{display:none;}
 `;
 
 function injectCss() {
@@ -146,62 +126,6 @@ function hideWidget(w) {
 }
 
 
-// ── WebGPU status canvas (2D fallback) — same strip as the other loaders ───
-
-async function startStrip(canvas) {
-    const w = canvas.width = 128, hgt = canvas.height = 28;
-    if (navigator.gpu) {
-        try {
-            const adapter = await navigator.gpu.requestAdapter({ powerPreference: "low-power" });
-            if (adapter) {
-                const device = await adapter.requestDevice();
-                const ctx = canvas.getContext("webgpu");
-                if (ctx) {
-                    const format = navigator.gpu.getPreferredCanvasFormat();
-                    ctx.configure({ device, format, alphaMode: "opaque" });
-                    let raf, t0 = performance.now();
-                    const frame = () => {
-                        if (!canvas.isConnected) return;
-                        if (document.hidden) { raf = requestAnimationFrame(frame); return; }
-                        const t = (performance.now() - t0) / 1000;
-                        const enc = device.createCommandEncoder();
-                        const pass = enc.beginRenderPass({
-                            colorAttachments: [{
-                                view: ctx.getCurrentTexture().createView(),
-                                loadOp: "clear",
-                                clearValue: { r: .30 + .18 * Math.sin(t * 1.4), g: .12, b: .48 + .12 * Math.sin(t * .9 + 1), a: 1 },
-                                storeOp: "store",
-                            }],
-                        });
-                        pass.end();
-                        device.queue.submit([enc.finish()]);
-                        raf = requestAnimationFrame(frame);
-                    };
-                    frame();
-                    return () => cancelAnimationFrame(raf);
-                }
-            }
-        } catch (_) { /* fall through to 2D */ }
-    }
-    const c2 = canvas.getContext("2d");
-    if (!c2) return () => { };
-    let raf;
-    const frame = () => {
-        if (!canvas.isConnected) return;
-        if (!document.hidden) {
-            const t = performance.now() / 1000;
-            const g = c2.createLinearGradient(0, 0, w, 0);
-            g.addColorStop(0, `hsl(${(t * 40) % 360},70%,45%)`);
-            g.addColorStop(1, `hsl(${(t * 40 + 80) % 360},70%,40%)`);
-            c2.fillStyle = g; c2.fillRect(0, 0, w, hgt);
-        }
-        raf = requestAnimationFrame(frame);
-    };
-    frame();
-    return () => cancelAnimationFrame(raf);
-}
-
-
 // ── node sizing: title + slots + panel height, always, automatically ───────
 
 function syncHeight(node) {
@@ -225,8 +149,6 @@ function buildDom(node) {
     hideWidget(startW);
     hideWidget(endW);
 
-    node.properties = node.properties || {};
-    if (node.properties[PROP_HEAD] == null) node.properties[PROP_HEAD] = "Waveform";
 
     const S = {
         dur: 0, sr: 0, ch: 0, peaks: null, gain: 1,
@@ -243,33 +165,8 @@ function buildDom(node) {
     inner.tabIndex = 0;
     guardPanel(inner);
 
-    const strip = h("div", "nga-strip");
-    const gpuCanvas = document.createElement("canvas");
     const status = h("div", "nga-status");
-    strip.appendChild(gpuCanvas);
-    strip.appendChild(status);
-    inner.appendChild(strip);
-    let stripStop = null, stripDead = false;
-    startStrip(gpuCanvas).then((fn) => { if (stripDead) fn?.(); else stripStop = fn; }).catch(() => { });
-
-    const sec = h("div", "nga-section");
-    const head = h("div", "nga-head");
-    const title = h("input", "nga-title");
-    title.value = node.properties[PROP_HEAD];
-    title.spellcheck = false;
-    title.title = "click to rename this heading";
-    guardTextInput(title);
-    title.addEventListener("input", () => { node.properties[PROP_HEAD] = title.value; node.setDirtyCanvas(true, true); });
-    const chev = h("span", "nga-chev", "▾");
-    head.appendChild(title);
-    head.appendChild(chev);
-
     const body = h("div", "nga-body");
-    chev.onclick = () => {
-        const c = body.classList.toggle("nga-collapsed");
-        chev.textContent = c ? "▸" : "▾";
-        syncHeight(node);
-    };
 
     const stage = h("div", "nga-stage");
     const canvas = h("canvas", "nga-canvas");
@@ -321,9 +218,8 @@ function buildDom(node) {
     fileRow.appendChild(fileInput);
     body.appendChild(fileRow);
 
-    sec.appendChild(head);
-    sec.appendChild(body);
-    inner.appendChild(sec);
+    inner.appendChild(body);
+    inner.appendChild(status);
 
     // ── state <-> widgets ──
     function readWidgets() {
@@ -373,7 +269,7 @@ function buildDom(node) {
         if (!ctx) return;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, W, H);
-        ctx.fillStyle = "#15151b";
+        ctx.fillStyle = "rgba(0,0,0,0)";
         ctx.fillRect(0, 0, W, H);
         const mid = H / 2;
         ctx.fillStyle = "rgba(255,255,255,.07)";
@@ -392,30 +288,30 @@ function buildDom(node) {
             }
             if (mn > mx) { mn = 0; mx = 0; }
             const t = (x / W) * S.dur;
-            ctx.fillStyle = t >= S.start && t <= S.end ? "#a78bfa" : "#3a3a48";
+            ctx.fillStyle = t >= S.start && t <= S.end ? "#89b" : "#555";
             const y0 = mid - clamp(mx, -1, 1) * amp;
             const y1 = mid - clamp(mn, -1, 1) * amp;
             ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
         }
 
         const sx = (S.start / S.dur) * W, ex = (S.end / S.dur) * W;
-        ctx.fillStyle = "rgba(124,58,237,.12)";
+        ctx.fillStyle = "rgba(136,153,187,.15)";
         ctx.fillRect(sx, 0, Math.max(0, ex - sx), H);
         ctx.fillStyle = "rgba(0,0,0,.35)";
         ctx.fillRect(0, 0, sx, H);
         ctx.fillRect(ex, 0, W - ex, H);
 
         // trim handles
-        ctx.fillStyle = "#e8b4ff";
+        ctx.fillStyle = "#89b";
         ctx.fillRect(Math.round(sx) - 1, 0, 2, H);
         ctx.fillRect(Math.round(ex) - 1, 0, 2, H);
-        ctx.fillStyle = "#7c3aed";
+        ctx.fillStyle = "#89b";
         ctx.fillRect(Math.round(sx) - 1, 0, 8, 12);
         ctx.fillRect(Math.round(ex) - 7, H - 12, 8, 12);
 
         // playhead
         const px = (S.pos / S.dur) * W;
-        ctx.fillStyle = "#22d3ee";
+        ctx.fillStyle = "#fff";
         ctx.fillRect(Math.round(px) - 1, 0, 2, H);
     }
 
@@ -677,8 +573,6 @@ function buildDom(node) {
             S.abort?.abort();
             try { audio.pause(); audio.removeAttribute("src"); audio.load(); } catch { }
             try { ro.disconnect(); } catch { }
-            stripDead = true;
-            try { stripStop?.(); } catch { }
             try { dw.onRemove?.(); } catch { }
             const i = node.widgets?.indexOf(dw) ?? -1;
             if (i >= 0) node.widgets.splice(i, 1);
