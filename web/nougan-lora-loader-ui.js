@@ -11,7 +11,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-12-23a";
+const BUILD = "2026-12-25a";
 const NODE_NAME = "NouganLoraLoader";
 const DATA = "lora_data";
 const PANEL_WIDGET = "lz_panel";
@@ -21,6 +21,7 @@ const HARD = 10;
 const STEP = 0.05;
 const FAV_KEY = "nougan_lora_favorites";
 const ROOT = "(root)";
+const MAX_SLOTS = 12;                  // must match nougan_lora_loader.py
 
 // node-level strength mode (same property name / values as before, so old workflows load)
 const PROP_SHOW = "Show Strengths";
@@ -31,8 +32,9 @@ const MODE_SEPARATE = "Separate Model & Clip";
 
 const CSS = `
 .nglz-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
-  padding:2px 6px 4px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);
-  pointer-events:auto;user-select:none;}
+  padding:2px 6px 4px 12px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);
+  pointer-events:none;user-select:none;}
+.nglz-inner>*{pointer-events:auto;}
 .nglz-inner *{box-sizing:border-box;}
 .nglz-inner>*{flex-shrink:0;}
 .nglz-cols,.nglz-row{display:flex;align-items:center;gap:6px;height:22px;padding:0 6px 0 4px;}
@@ -197,6 +199,47 @@ function hideDataWidget(node) {
     w.computeSize = () => [0, -4];
     const el = w.element || w.inputEl;
     if (el) { el.style.display = "none"; el.style.height = "0"; el.style.pointerEvents = "none"; }
+}
+
+// Each row has a real (but invisible) lora_N combo behind it. The combo takes no room in the node;
+// its connector is moved to the left edge of the matching row, so it can be linked like any input.
+// Unused combos are hidden and hold "None", so they never override anything.
+function rowY(node, i) {
+    const panel = node._nglz;
+    const row = panel?.inner.querySelectorAll(".nglz-row")[i];
+    if (!row || !panel.dw) return 0;
+    const top = panel.dw.y ?? panel.dw.last_y ?? 0;
+    return top + (panel.dw.margin ?? 10) + row.offsetTop + row.offsetHeight / 2 - 10;
+}
+
+function dockSlot(node, w, i) {
+    if (w._nzDocked) return;
+    w._nzDocked = true;
+    Object.defineProperty(w, "y", { configurable: true, enumerable: true, get: () => rowY(node, i), set: () => { } });
+    // The subgraph's outer copy of this selector borrows this method, so take no room only while the
+    // graph that holds the loader is the one on screen. Elsewhere it needs a normal row.
+    w.computeSize = (width) => app.canvas?.graph === node.graph ? [0, -4] : [width ?? MIN_W, 20];
+    w.computeLayoutSize = undefined;
+    w.draw = w.drawWidget = () => { };
+    w.mouse = () => false;
+}
+
+function syncSlots(node) {
+    for (let i = 0; i < MAX_SLOTS; i++) {
+        const w = node.widgets?.find(x => x.name === `lora_${i + 1}`);
+        if (!w) continue;
+        dockSlot(node, w, i);
+        const linked = (node.inputs || []).some(s => s.name === w.name && s.link != null);
+        const entry = node.__stack?.[i];
+        const hidden = !linked && !entry;
+        w.hidden = hidden;
+        w.options = w.options || {};
+        w.options.hidden = hidden;
+        if (linked) continue;          // the value belongs to whatever is plugged in
+        const values = Array.isArray(w.options.values) ? w.options.values : [];
+        const match = entry ? values.find(v => norm(v) === norm(entry.name)) : null;
+        w.value = match ?? "None";
+    }
 }
 
 function sync(node) {
@@ -637,6 +680,7 @@ function buildDom(node) {
         cols.append(all, h("span", null, "Toggle All"), h("span", "nglz-sp"));
         for (const t of (isSep(node) ? ["Model", "Clip"] : ["Strength"])) cols.appendChild(h("span", "nglz-cl", t));
         cols.style.display = st.length ? "" : "none";
+        syncSlots(node);
 
         list.textContent = "";
         st.forEach((en, i) => list.appendChild(renderRow(en, i)));
@@ -747,7 +791,7 @@ app.registerExtension({
         nodeType.prototype.onDrawBackground = function () {
             onDrawBackground?.apply(this, arguments);
             if (!this._nglz) return;
-            try { pullFromWidget(this); } catch { }
+            try { pullFromWidget(this); syncHeight(this); } catch { }
         };
     },
 

@@ -11,7 +11,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-12-23a";
+const BUILD = "2026-12-25a";
 const NODE_ID = "NouganUltimateModelLoader";
 const CONVERTED = "converted-widget"; // core widgetInputs marker — conversions serialize/restore like core's own
 const MIN_NODE_WIDTH = 280;
@@ -31,6 +31,9 @@ const BACKENDS = [
 const PARAMS = [...ROWS.flatMap(([k, , f, x]) => [k, f, ...x.map(e => e[0])]), ...BACKENDS.map(b => b[0])];
 const HIDDEN_WIDGETS = [...PARAMS, "heading_model", "heading_engine", "heading_clips", "heading_vaes", "section_order"];
 
+// the file selector of each row gets its own connector, docked at the left edge of that row
+const ROW_FILES = ROWS.map(r => r[2]);
+
 // object-level override sockets: name -> type + the rows they drive (input > toggle > widget)
 const OBJECT_INPUTS = [
     { name: "model_in",     type: "MODEL", label: "MODEL ← external",     rows: ["model_enabled", "model_name", "quant_format"] },
@@ -47,7 +50,8 @@ const ALWAYS_SHOW_OBJECT_INPUTS = true;
 
 const CSS = `
 .nguml-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
-  padding:2px 6px 4px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);pointer-events:auto;user-select:none;}
+  padding:2px 6px 4px 12px;font:12px/1 Arial,sans-serif;color:var(--nz-text,#ddd);pointer-events:none;user-select:none;}
+.nguml-inner>*{pointer-events:auto;}
 .nguml-inner *{box-sizing:border-box;}
 .nguml-inner>*{flex-shrink:0;}
 .nguml-row{display:flex;align-items:center;gap:6px;height:22px;padding:0 6px 0 4px;}
@@ -68,7 +72,8 @@ const CSS = `
   cursor:pointer;color:var(--nz-dim,#999);}
 .nguml-chip.on{color:var(--nz-text,#fff);border-color:#89b;background:rgba(136,153,187,.3);}
 .nguml-row.nguml-off>.nguml-label,.nguml-row.nguml-off>span:not(.nguml-switch){opacity:.4;}
-.nguml-row.nguml-locked{opacity:.55;}
+.nguml-row.nguml-locked>*{opacity:.55;}
+.nguml-row.nguml-wired input{pointer-events:none;}
 .nguml-row.nguml-locked input,.nguml-row.nguml-locked .nguml-switch,.nguml-chip.wired{pointer-events:none;}
 .nguml-chip.wired{opacity:.45;}
 .nguml-status{font-size:10px;line-height:14px;text-align:center;color:var(--nz-dim,#999);
@@ -101,6 +106,33 @@ function wByName(node, name) {
 function hideDataWidgets(node) {
     for (const w of node.widgets || []) {
         if (HIDDEN_WIDGETS.includes(w.name)) { w.hidden = true; w.computeSize = () => [0, -4]; }
+    }
+}
+
+// The real combo stays invisible and takes no room, but its input socket follows its row,
+// so a cable (for example from a subgraph input) can be dropped straight onto it.
+function rowY(node, name) {
+    const panel = node._nguml;
+    const row = panel?.inner.querySelector(`.nguml-row[data-file="${name}"]`);
+    if (!row) return 0;
+    const top = panel.dw.y ?? panel.dw.last_y ?? 0;
+    return top + (panel.dw.margin ?? 10) + row.offsetTop + row.offsetHeight / 2 - 10;
+}
+
+function dockRowSockets(node) {
+    for (const name of ROW_FILES) {
+        const w = wByName(node, name);
+        if (!w || w._nzDocked || w.type === CONVERTED) continue;
+        w._nzDocked = true;
+        w.hidden = false;
+        if (w.options) w.options.hidden = false;
+        Object.defineProperty(w, "y", { configurable: true, enumerable: true, get: () => rowY(node, name), set: () => { } });
+        // The subgraph's outer copy of this selector borrows this method, so take no room only while
+        // the graph that holds the loader is the one on screen. Elsewhere it needs a normal row.
+        w.computeSize = (width) => app.canvas?.graph === node.graph ? [0, -4] : [width ?? MIN_NODE_WIDTH, 20];
+        w.computeLayoutSize = undefined;
+        w.draw = w.drawWidget = () => { };
+        w.mouse = () => false;
     }
 }
 
@@ -397,6 +429,7 @@ function buildDom(node) {
         const knob = wByName(node, knobName), file = wByName(node, fileName);
         if (!knob || !file) return;
         const row = el("div", "nguml-row");
+        row.dataset.file = fileName;
         const sw = el("div", "nguml-switch");
         sw.title = knob.tooltip || knob.options?.tooltip || "";
         sw.onclick = () => setValue(node, knob, !knob.value);
@@ -423,7 +456,8 @@ function buildDom(node) {
             locked = external;
             sw.classList.toggle("on", !!knob.value);
             row.classList.toggle("nguml-off", !external && knob.value === false);
-            row.classList.toggle("nguml-locked", external || wired);
+            row.classList.toggle("nguml-locked", external);
+            row.classList.toggle("nguml-wired", wired);      // file comes from a cable; on/off still works
             row.title = external ? "Using the connected input" : wired ? "Driven by an input socket" : "";
             combo.pull();
             if (external || wired) combo.firstChild.value = external ? "← external" : "⚡ input";
@@ -486,6 +520,7 @@ function buildDom(node) {
     ro.observe(inner);
     const refresh = () => updaters.forEach(f => f());
     node._nguml = { inner, status, dw, ro, refresh, syncing: false };
+    dockRowSockets(node);
     refresh();
     syncHeight(node);
 }
@@ -552,6 +587,7 @@ app.registerExtension({
         nodeType.prototype.onDrawBackground = function () {
             onDrawBackground?.apply(this, arguments);
             this._nguml?.refresh();
+            syncHeight(this);          // row sockets take room only outside this graph
         };
 
         // right-click -> promote any parameter to a real input socket (subgraph-ready),
@@ -562,7 +598,7 @@ app.registerExtension({
             const items = [];
             for (const wn of PARAMS) {
                 const w = wByName(this, wn);
-                if (!w || w.type === CONVERTED) continue;
+                if (!w || w.type === CONVERTED || ROW_FILES.includes(wn)) continue;   // rows have their own socket
                 items.push({ content: niceLabel(wn), callback: () => convertWidgetToInput(this, w) });
             }
             if (items.length) {
