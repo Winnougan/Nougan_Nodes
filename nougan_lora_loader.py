@@ -31,6 +31,8 @@ except ImportError:
 
 _SD_CACHE = {}
 _MAX_CACHE = 8
+# Real selector inputs (lora_1 .. lora_N), one per row, so subgraphs can expose them.
+MAX_SLOTS = 12
 
 
 def _load_sd(path):
@@ -90,11 +92,20 @@ def _parse(lora_data):
     return out
 
 
-def _apply(model, clip, lora_data):
+def _with_slots(entries, slots):
+    """A selector input (lora_N) replaces the name in row N. Strength and on/off stay with the row."""
+    for i, entry in enumerate(entries, start=1):
+        name = slots.get(f"lora_{i}")
+        if name and name not in ("None", "NONE"):
+            entry["name"] = name
+    return entries
+
+
+def _apply(model, clip, lora_data, slots=None):
     seen = set()
     try_port = _HAS_ADALN_PORT and should_try_port(model)
 
-    for e in _parse(lora_data):
+    for e in _with_slots(_parse(lora_data), slots or {}):
         if not e["on"]:
             continue
 
@@ -138,6 +149,8 @@ def _apply(model, clip, lora_data):
 class NouganLoraLoader:
     @classmethod
     def INPUT_TYPES(cls):
+        names = ["None"] + folder_paths.get_filename_list("loras")
+        selectors = {f"lora_{i}": (names, {"default": "None"}) for i in range(1, MAX_SLOTS + 1)}
         return {
             "required": {
                 "model": ("MODEL",),
@@ -149,6 +162,7 @@ class NouganLoraLoader:
             },
             "optional": {
                 "clip": ("CLIP",),
+                **selectors,
             },
         }
 
@@ -164,7 +178,8 @@ class NouganLoraLoader:
 
     @classmethod
     def IS_CHANGED(cls, lora_data="{}", **kw):
-        return str(lora_data)
+        slots = sorted((k, v) for k, v in kw.items() if k.startswith("lora_"))
+        return f"{lora_data}{slots}"
 
-    def load(self, model, lora_data, clip=None):
-        return _apply(model, clip, lora_data)
+    def load(self, model, lora_data, clip=None, **slots):
+        return _apply(model, clip, lora_data, slots)
