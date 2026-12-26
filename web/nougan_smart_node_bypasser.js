@@ -8,8 +8,8 @@ const NODE_TITLE = "Smart Node Bypasser (Nougan)";
 const MODE_ACTIVE = 0;
 const MODE_MUTED = 2;
 const MODE_BYPASS = 4;
-const ROW_HEIGHT = 34;
-const HINT_HEIGHT = 22;
+const ROW_HEIGHT = 26;
+const HINT_HEIGHT = 24;
 const MIN_WIDTH = 320;
 const MAX_RESULTS = 60;
 const ACTIVE = new Set();
@@ -169,6 +169,35 @@ function openPicker(event, taken, onPick) {
   }, 50);
 }
 
+// Look shared with the Nougan Lora Loader: pill rows + small switches in theme colours.
+function pill(ctx, x, y, w, h) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, h / 2);
+  else ctx.rect(x, y, w, h);
+  ctx.fillStyle = LiteGraph.WIDGET_BGCOLOR || "#222";
+  ctx.fill();
+  ctx.strokeStyle = LiteGraph.WIDGET_OUTLINE_COLOR || "#666";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+// state: true = on, false = off, "mid" = some on
+function knob(ctx, x, cy, state) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, cy - 6, 22, 12, 6);
+  else ctx.rect(x, cy - 6, 22, 12);
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + (state === true ? 16 : state === "mid" ? 11 : 6), cy, 5, 0, Math.PI * 2);
+  ctx.fillStyle = state === false ? "#888" : "#89b";
+  ctx.fill();
+}
+
+const textColor = () => LiteGraph.WIDGET_TEXT_COLOR || "#ddd";
+const dimColor = () => LiteGraph.WIDGET_SECONDARY_TEXT_COLOR || "#999";
+const allState = (flags) => flags.length && flags.every(Boolean) ? true : flags.some(Boolean) ? "mid" : false;
+
 class AddWidget {
   constructor() {
     this.type = "custom";
@@ -178,18 +207,12 @@ class AddWidget {
   computeSize(width) { return [width, 28]; }
   draw(ctx, node, width, y, height) {
     ctx.save();
-    ctx.fillStyle = "#292d31";
-    ctx.strokeStyle = "#3c4147";
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(8, y + 2, width - 16, height - 4, 4);
-    else ctx.rect(8, y + 2, width - 16, height - 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#d8dde2";
-    ctx.font = "12px sans-serif";
+    pill(ctx, 8, y + 3, width - 16, 22);
+    ctx.fillStyle = textColor();
+    ctx.font = "12px Arial";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("+ Add node", width / 2, y + height / 2);
+    ctx.fillText("＋ Add Node", width / 2, y + 14);
     ctx.restore();
   }
   mouse(event, pos, node) {
@@ -208,13 +231,26 @@ class HintWidget {
   }
   computeSize(width) { return [width, HINT_HEIGHT]; }
   draw(ctx, node, width, y, height) {
+    const flags = node.rows.map((row) => row.match.node.mode === MODE_ACTIVE);
+    const cy = y + height / 2;
     ctx.save();
-    ctx.font = "11px sans-serif";
+    ctx.font = "12px Arial";
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
-    ctx.fillStyle = "#8b939e";
-    ctx.fillText(fit(ctx, this.text, width - 24), 12, y + height / 2);
+    ctx.fillStyle = dimColor();
+    if (flags.length) {
+      knob(ctx, 14, cy, allState(flags));
+      ctx.fillText("Toggle All", 44, cy);
+    } else {
+      ctx.fillText(this.text, 14, cy);
+    }
     ctx.restore();
+  }
+  mouse(event, pos, node) {
+    if (!isLeftClick(event) || !node.rows.length || pos[0] > 120) return false;
+    const targets = node.rows.map((row) => row.match.node);
+    setMode(targets, targets.every((n) => n.mode === MODE_ACTIVE) ? MODE_BYPASS : MODE_ACTIVE);
+    return true;
   }
 }
 
@@ -231,54 +267,43 @@ class NodeRowWidget {
     const { node: target, parents } = this.match;
     const on = target.mode === MODE_ACTIVE;
     const parentOff = parents.some((parent) => parent.mode !== MODE_ACTIVE);
-    const state = target.mode === MODE_BYPASS ? "bypassed"
-      : target.mode === MODE_MUTED ? "muted"
-      : parentOff ? "parent off" : "on";
-    const where = whereOf(parents);
-    const mid = y + height / 2;
+    const note = target.mode === MODE_MUTED ? "muted" : parentOff ? "parent off" : whereOf(parents);
+    const cy = y + height / 2;
 
     ctx.save();
+    pill(ctx, 8, y + 2, width - 16, 22);
+    knob(ctx, 14, cy, on);
     ctx.textBaseline = "middle";
+    ctx.font = "12px Arial";
+
+    ctx.globalAlpha = on ? 1 : 0.55;
     ctx.textAlign = "left";
-    ctx.fillStyle = on && !parentOff ? "#89a" : "#8a4a8a";
-    ctx.fillRect(8, y + 5, 3, height - 10);
+    ctx.fillStyle = textColor();
+    const name = fit(ctx, target.title || target.type, width - 108);
+    ctx.fillText(name, 44, cy);
+    const room = width - 114 - ctx.measureText(name).width;
+    if (room > 30) {
+      ctx.font = "10px Arial";
+      ctx.fillStyle = parentOff ? "#d0a45c" : dimColor();
+      ctx.textAlign = "right";
+      ctx.fillText(fit(ctx, note, room), width - 62, cy);
+    }
 
-    ctx.font = "12px sans-serif";
-    ctx.fillStyle = on ? "#d8dde2" : "#737a80";
-    ctx.fillText(fit(ctx, target.title || target.type, width - 168), 18, y + 11);
-    ctx.font = "10px sans-serif";
-    ctx.fillStyle = "#737a80";
-    ctx.fillText(fit(ctx, where, width - 168), 18, y + 25);
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = parentOff ? "#d0a45c" : "#aab5bd";
-    ctx.fillText(state, width - 82, mid);
-
-    ctx.fillStyle = on ? "#89a" : "#333";
-    ctx.beginPath();
-    ctx.arc(width - 66, mid, 8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Jump arrow
-    ctx.fillStyle = "#89a";
-    ctx.beginPath();
-    ctx.moveTo(width - 44, mid - 6);
-    ctx.lineTo(width - 35, mid);
-    ctx.lineTo(width - 44, mid + 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#e2a6af";
-    ctx.font = "bold 14px sans-serif";
+    ctx.globalAlpha = 1;
     ctx.textAlign = "center";
-    ctx.fillText("×", width - 16, mid);
+    ctx.font = "9px Arial";
+    ctx.fillStyle = dimColor();
+    ctx.fillText("▶", width - 46, cy);
+    ctx.font = "14px Arial";
+    ctx.fillText("×", width - 22, cy);
     ctx.restore();
   }
 
   mouse(event, pos, node) {
     if (!isLeftClick(event)) return false;
     const target = this.match.node;
-    if (pos[0] >= node.size[0] - 28) node.unpick(this.match);
-    else if (pos[0] >= node.size[0] - 54) jumpTo(target);
+    if (pos[0] >= node.size[0] - 34) node.unpick(this.match);
+    else if (pos[0] >= node.size[0] - 58) jumpTo(target);
     else setMode([target], target.mode === MODE_ACTIVE ? MODE_BYPASS : MODE_ACTIVE);
     return true;
   }

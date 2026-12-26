@@ -9,7 +9,7 @@ const NODE_TITLE = "Smart Group Bypasser (Nougan)";
 const HIDDEN_PROPERTY = "hiddenGroups";
 const MODE_BYPASS = 4;
 const HEADER_HEIGHT = 28;
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 26;
 const MIN_WIDTH = 270;
 const GROUP_GRAPH = new WeakMap();
 const ACTIVE_NODES = new Set();
@@ -196,6 +196,35 @@ function installRightClickInterceptor() {
   }
 }
 
+// Look shared with the Nougan Lora Loader: pill rows + small switches in theme colours.
+function pill(ctx, x, y, w, h) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, h / 2);
+  else ctx.rect(x, y, w, h);
+  ctx.fillStyle = LiteGraph.WIDGET_BGCOLOR || "#222";
+  ctx.fill();
+  ctx.strokeStyle = LiteGraph.WIDGET_OUTLINE_COLOR || "#666";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+// state: true = on, false = off, "mid" = some on
+function knob(ctx, x, cy, state) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, cy - 6, 22, 12, 6);
+  else ctx.rect(x, cy - 6, 22, 12);
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + (state === true ? 16 : state === "mid" ? 11 : 6), cy, 5, 0, Math.PI * 2);
+  ctx.fillStyle = state === false ? "#888" : "#89b";
+  ctx.fill();
+}
+
+const textColor = () => LiteGraph.WIDGET_TEXT_COLOR || "#ddd";
+const dimColor = () => LiteGraph.WIDGET_SECONDARY_TEXT_COLOR || "#999";
+const allState = (flags) => flags.length && flags.every(Boolean) ? true : flags.some(Boolean) ? "mid" : false;
+
 class SmartGroupsHeaderWidget {
   constructor(node) {
     this.node = node;
@@ -213,38 +242,28 @@ class SmartGroupsHeaderWidget {
   draw(ctx, node, width, posY, height) {
     const hiddenCount = node.hiddenKeys.length;
     const buttonWidth = this.buttonWidth(node);
-    const buttonX = width - buttonWidth - 7;
-    const buttonY = posY + 3;
-    const buttonHeight = height - 6;
-    const visibleCount = node.groupRows.length;
-
-    let hint = "Click × to hide a group";
-    if (!node.lastGroupCount) hint = "No groups found";
-    else if (!visibleCount && hiddenCount) hint = "All groups hidden";
+    const buttonX = width - buttonWidth - 8;
+    const cy = posY + height * 0.5;
+    const flags = node.groupRows.map((row) => row.toggled);
 
     ctx.save();
-    ctx.font = "11px sans-serif";
+    ctx.font = "12px Arial";
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
-    ctx.fillStyle = "#8b939e";
-    ctx.fillText(
-      fittedText(ctx, hint, Math.max(0, buttonX - 20)),
-      12,
-      posY + height * 0.5,
-    );
+    ctx.fillStyle = dimColor();
+    if (flags.length) {
+      knob(ctx, 14, cy, allState(flags));
+      ctx.fillText("Toggle All", 44, cy);
+    } else {
+      ctx.fillText(node.lastGroupCount ? "All groups hidden" : "No groups found", 14, cy);
+    }
 
-    roundedRect(ctx, buttonX, buttonY, buttonWidth, buttonHeight, 4);
-    ctx.fillStyle = hiddenCount ? "#3e566b" : "#292d31";
-    ctx.fill();
-    ctx.strokeStyle = hiddenCount ? "#7895aa" : "#3c4147";
-    ctx.stroke();
-    ctx.fillStyle = hiddenCount ? "#e5edf3" : "#676d73";
-    ctx.textAlign = "center";
-    ctx.fillText(
-      hiddenCount ? `Restore ${hiddenCount}` : "Restore",
-      buttonX + buttonWidth * 0.5,
-      buttonY + buttonHeight * 0.5 + 0.5,
-    );
+    if (hiddenCount) {
+      pill(ctx, buttonX, posY + 3, buttonWidth, height - 6);
+      ctx.fillStyle = textColor();
+      ctx.textAlign = "center";
+      ctx.fillText(`Restore ${hiddenCount}`, buttonX + buttonWidth * 0.5, cy);
+    }
     ctx.restore();
   }
 
@@ -254,6 +273,11 @@ class SmartGroupsHeaderWidget {
     if (pos[0] >= node.size[0] - buttonWidth - 7 && node.hiddenKeys.length) {
       consumeEvent(event);
       node.restoreHiddenGroups();
+      return true;
+    }
+    if (pos[0] <= 120 && node.groupRows.length) {
+      consumeEvent(event);
+      node.handleAction(node.groupRows.every((row) => row.toggled) ? "Bypass all" : "Enable all");
       return true;
     }
     return false;
@@ -316,56 +340,32 @@ class SmartGroupRowWidget {
 
   draw(ctx, node, width, posY, height) {
     const lowQuality = (app.canvas?.ds?.scale || 1) <= 0.5;
-    const toggleX = width - 78;
-    const toggleY = posY + height * 0.5;
-    const navX = width - 48;
-    const hideX = width - 18;
+    const cy = posY + height * 0.5;
 
     ctx.save();
-    ctx.textBaseline = "middle";
+    pill(ctx, 8, posY + 2, width - 16, 22);
+    knob(ctx, 14, cy, this.toggled);
+    // group colour tag
     ctx.fillStyle = this.group.color || "#59636d";
-    ctx.fillRect(8, posY + 5, 3, height - 10);
-
-    if (!lowQuality) {
-      ctx.fillStyle = this.toggled ? "#d8dde2" : "#737a80";
-      ctx.font = "12px sans-serif";
-      ctx.textAlign = "left";
-      ctx.fillText(
-        fittedText(ctx, this.label, Math.max(20, width - 158)),
-        18,
-        toggleY + 0.5,
-      );
-      ctx.textAlign = "right";
-      ctx.fillStyle = this.toggled ? "#aab5bd" : "#686f75";
-      ctx.fillText(this.toggled ? "yes" : "no", toggleX - 12, toggleY + 0.5);
-    }
-
-    ctx.fillStyle = this.toggled ? "#89a" : "#333";
     ctx.beginPath();
-    ctx.arc(toggleX, toggleY, height * 0.34, 0, Math.PI * 2);
+    ctx.arc(46, cy, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
     if (!lowQuality) {
-      ctx.fillStyle = "#89a";
-      ctx.beginPath();
-      ctx.moveTo(navX + 5, toggleY - 6);
-      ctx.lineTo(navX - 2, toggleY);
-      ctx.lineTo(navX + 5, toggleY + 6);
-      ctx.closePath();
-      ctx.fill();
+      ctx.textBaseline = "middle";
+      ctx.font = "12px Arial";
+      ctx.textAlign = "left";
+      ctx.fillStyle = textColor();
+      ctx.globalAlpha = this.toggled ? 1 : 0.55;
+      ctx.fillText(fittedText(ctx, this.label, Math.max(20, width - 120)), 55, cy);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "center";
+      ctx.fillStyle = dimColor();
+      ctx.font = "9px Arial";
+      ctx.fillText("▶", width - 46, cy);
+      ctx.font = "14px Arial";
+      ctx.fillText("×", width - 22, cy);
     }
-
-    // A visible, left-clickable removal control is more reliable than RMB,
-    // which ComfyUI may reserve for the node context menu.
-    roundedRect(ctx, hideX - 10, posY + 4, 20, height - 8, 3);
-    ctx.fillStyle = "#342d31";
-    ctx.fill();
-    ctx.strokeStyle = "#69464e";
-    ctx.stroke();
-    ctx.fillStyle = "#e2a6af";
-    ctx.font = "bold 14px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("×", hideX, toggleY - 0.5);
     ctx.restore();
   }
 
@@ -380,7 +380,7 @@ class SmartGroupRowWidget {
     if (pos[0] >= node.size[0] - 34) {
       node.hideGroup(this.group);
     } else {
-      if (pos[0] >= node.size[0] - 64) this.navigateToGroup();
+      if (pos[0] >= node.size[0] - 58) this.navigateToGroup();
       else this.doModeChange();
       queueRefresh();
     }
