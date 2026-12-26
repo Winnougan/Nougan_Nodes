@@ -197,7 +197,7 @@ _FEATURES = [
     ("Layout LLM Prompt", "nougan_layout_llm", [
         ("NouganLayoutLLMPrompt", "NouganLayoutLLMPrompt", "Nougan Layout LLM Prompt 🧱"),
     ]),
-    # Older/alternate video saver, has its own mappings. Remove if it's a leftover.
+    # Nougan Video Save (the one in use). Brings its own mappings.
     ("Video Save (legacy)", "nougan_video_save", "*"),
     ("Image Converter", "nougan_image_converter", [
         ("NouganImageConverter", "NouganImageConverter", "Nougan Image Converter 🖼️"),
@@ -206,12 +206,6 @@ _FEATURES = [
     # Needs ffmpeg on PATH or `pip install imageio-ffmpeg`. Registers its own /nougan/gif/* routes.
     ("GIF Maker", "nougan_gif_maker", [
         ("NouganGifMaker", "NouganGifMaker", "Nougan GIF Maker 🎞️"),
-    ]),
-    # Frames (+ audio) -> H.264 / HEVC / AV1 / VP9 / ProRes / FFV1 with player + scrub bar
-    # (web/nougan_save_video.js). Needs ffmpeg on PATH or `pip install imageio-ffmpeg`.
-    # Registers its own /nougan/video_encoders route.
-    ("Save Video", "nougan_save_video", [
-        ("NouganSaveVideo", "NouganSaveVideo", "Nougan Save Video 🎬"),
     ]),
     # Frames (+ audio) -> temp MP4 played on the node, IMAGE / AUDIO passed through
     # (web/nougan_video_preview.js). Encodes with PyAV (bundled with ComfyUI).
@@ -322,20 +316,6 @@ _FEATURES = [
     # Explorer/Finder (browsers can't read those) and resolves pasted image paths / URLs. Registers
     # /nougan/paste_stack/clipboard and /nougan/paste_stack/resolve, local requests only. No nodes.
     ("Paste Stack clipboard helper", "nougan_paste_stack_server", []),
-
-    # Moss Image Pro port: canvas math (aspect/MP/custom, snapped to the 16 px latent grid), LoRA slots
-    # with Pre/Post trigger words, prompt assembly (Pre triggers + text + Post triggers).
-    # nougan_moss_loras imports _apply from nougan_lora_loader (keep that file present).
-    # Loader/Sampler/I2I/Layout/Vision are not built yet; register each one here when it lands.
-    ("Moss Canvas", "nougan_moss_canvas", [
-        ("NouganMossCanvas", "NouganMossCanvas", "Nougan Moss Canvas 📐"),
-    ]),
-    ("Moss LoRAs", "nougan_moss_loras", [
-        ("NouganMossLoras", "NouganMossLoras", "Nougan Moss LoRAs 🎚️"),
-    ]),
-    ("Moss Prompt", "nougan_moss_prompt", [
-        ("NouganMossPrompt", "NouganMossPrompt", "Nougan Moss Prompt ✍️"),
-    ]),
 
     # LoRA surgery: Extract (model/clip diff -> LoRA) and Shrink (lower rank AND/OR drop blocks and
     # modules by block range + regex). Adapted from KJNodes' LoraExtractKJ / LoraReduceRankKJ under
