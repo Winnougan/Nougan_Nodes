@@ -350,6 +350,11 @@ _FEATURES = [
     ("Prompt Batch Loader", "nougan_prompt_batch", [
         ("NouganPromptBatchLoader", "NouganPromptBatchLoader", "Nougan Prompt Batch Loader 📜"),
     ]),
+    # Load an image or video and read its prompts, sampler settings, models / LoRAs and workflow
+    # (web/nougan_metadata_reader.js has the "Load workflow" button). Registers /nougan/metadata/read.
+    ("Metadata Reader", "nougan_metadata_reader", [
+        ("NouganMetadataReader", "NouganMetadataReader", "Nougan Metadata Reader 🔎"),
+    ]),
     ("Nougan Converter", "nougan_converter", [
         ("NouganConverter", "NouganConverter", "Nougan Converter ⚗️"),
     ]),

@@ -581,6 +581,11 @@ class NouganVideoSave:
             if width and height:
                 info["width"], info["height"] = width, height
 
+            # for the node's "stats for nerds" panel
+            info.update(format=fmt, codec=codec, size=os.path.getsize(out_path), audio=has_audio)
+            if frames_mode:
+                info.update(fps=fps, frames=pbar_total)
+
             needs_proxy = (not is_anim) and (codec in NEEDS_PROXY_CODECS or fmt in NEEDS_PROXY_FORMATS)
             if needs_proxy:
                 try:
