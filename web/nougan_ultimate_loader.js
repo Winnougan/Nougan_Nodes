@@ -11,7 +11,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-12-25a";
+const BUILD = "2026-12-26b";
 const NODE_ID = "NouganUltimateModelLoader";
 const CONVERTED = "converted-widget"; // core widgetInputs marker — conversions serialize/restore like core's own
 const MIN_NODE_WIDTH = 280;
@@ -44,9 +44,9 @@ const OBJECT_INPUTS = [
 ];
 
 const PANEL_WIDGET = "nguml_panel";
-// true  = the five object sockets (model_in, clip1_in, ...) are ALWAYS present on the node, so a
-//         subgraph input can be dragged straight onto them. false = old "hidden until attached" look.
-const ALWAYS_SHOW_OBJECT_INPUTS = true;
+// false = the five object sockets (model_in, clip1_in, ...) only show while wired; add one from the
+//         node menu ("Attach object input") to connect an external MODEL / CLIP / VAE.
+const ALWAYS_SHOW_OBJECT_INPUTS = false;
 
 const CSS = `
 .nguml-inner{display:flex;flex-direction:column;gap:4px;width:100%;box-sizing:border-box;
@@ -105,8 +105,12 @@ function wByName(node, name) {
 
 function hideDataWidgets(node) {
     for (const w of node.widgets || []) {
+        // Row file selectors are docked below, never hidden: a subgraph node copies a widget's
+        // visibility once, when it promotes it, so hiding them even briefly hides the outer copy.
+        if (ROW_FILES.includes(w.name) && w.type !== CONVERTED) continue;
         if (HIDDEN_WIDGETS.includes(w.name)) { w.hidden = true; w.computeSize = () => [0, -4]; }
     }
+    dockRowSockets(node);
 }
 
 // The real combo stays invisible and takes no room, but its input socket follows its row,

@@ -234,8 +234,17 @@ function setupNode(node) {
 
   const applyLayout = (v) => {
     let changed = false;
+    const wired = (name) => {
+      const i = node.inputs?.findIndex((input) => input.widget?.name === name) ?? -1;
+      return i >= 0 && node.isInputConnected(i);
+    };
     for (const [name, hide] of Object.entries(desiredHidden(v))) {
-      changed = setHidden(byName(name), hide) || changed;
+      // A wired widget stays visible: hiding it would also hide its socket and its subgraph copy.
+      changed = setHidden(byName(name), hide && !wired(name)) || changed;
+    }
+    // ComfyUI normally draws a widget's socket only on hover or while linking. Always draw ours.
+    for (const input of node.inputs || []) {
+      if (input.widget) input.alwaysVisible = !byName(input.widget.name)?.hidden;
     }
     if (!changed) return;
     node.setSize([node.size[0], node.computeSize()[1]]);

@@ -44,13 +44,60 @@ function fitNode(node) {
     });
 }
 
+// "Stats for nerds": a button above the player that lays a live readout over it.
+function addStats(node, player) {
+    const make = (tag, css) => { const e = document.createElement(tag); e.style.cssText = css; return e; };
+    const wrap = make("div", "position:relative;width:100%;display:none;");
+    const button = make("button", "display:block;margin-left:auto;height:22px;padding:0 8px;cursor:pointer;" +
+        "font:11px sans-serif;color:#ddd;background:#222;border:1px solid #666;border-radius:11px;");
+    button.type = "button";
+    button.textContent = "Stats";
+    const panel = make("pre", "display:none;position:absolute;left:4px;top:26px;margin:0;padding:6px 8px;z-index:5;" +
+        "font:11px/1.5 monospace;color:#fff;background:rgba(0,0,0,.8);border-radius:6px;pointer-events:none;");
+    wrap.append(button, player.el, panel);
+    let info = {}, timer = null;
+
+    const render = () => {
+        const v = player.el.querySelector("video");
+        const quality = v?.getVideoPlaybackQuality?.();
+        const rows = [
+            ["File", info.filename],
+            ["Saved as", info.format && `${info.format} / ${info.codec}`],
+            ["Resolution", info.width ? `${info.width}x${info.height}` : v?.videoWidth && `${v.videoWidth}x${v.videoHeight}`],
+            ["FPS", info.fps && Number(info.fps.toFixed(3))],
+            ["Frames", info.frames],
+            ["Duration", Number.isFinite(v?.duration) && `${v.duration.toFixed(2)} s`],
+            ["Size", info.size && `${(info.size / 1048576).toFixed(2)} MB`],
+            ["Avg bitrate", info.size && v?.duration > 0 && `${(info.size * 8 / v.duration / 1e6).toFixed(2)} Mbps`],
+            ["Audio", info.audio === undefined ? null : info.audio ? "yes" : "no"],
+            ["Playing", info.preview ? "H.264 preview copy" : "saved file"],
+            ["Decoded", v && `${v.videoWidth}x${v.videoHeight}`],
+            ["On screen", v ? `${v.clientWidth}x${v.clientHeight}` : "no <video> found"],
+            ["Dropped", quality && `${quality.droppedVideoFrames} / ${quality.totalVideoFrames}`],
+        ];
+        panel.textContent = rows.filter(([, val]) => val || val === 0)
+            .map(([key, val]) => `${key.padEnd(12)}${val}`).join("\n");
+    };
+    const stop = () => { clearInterval(timer); timer = null; panel.style.display = "none"; };
+    button.addEventListener("pointerdown", (e) => e.stopPropagation());
+    button.onclick = () => {
+        if (timer) return stop();
+        render();
+        panel.style.display = "block";
+        timer = setInterval(render, 500);
+    };
+    return { el: wrap, stop, set: (data) => { info = data; wrap.style.display = "block"; render(); fitNode(node); } };
+}
+
 function addPlayer(node) {
     const player = createNouganPlayer({ onLayout: () => fitNode(node) });   // hidden until a video loads
-    const dom = node.addDOMWidget("nougan_video_panel", "nouganVideoPanel", player.el, { hideOnZoom: false });
+    const stats = addStats(node, player);
+    const dom = node.addDOMWidget("nougan_video_panel", "nouganVideoPanel", stats.el, { hideOnZoom: false });
+    node._nouganStats = stats;
     dom.serialize = false;
     dom.serializeValue = () => undefined;
     dom.computeSize = (width) => [width || 300,
-        player.el.style.display === "none" ? 0 : (player.el.scrollHeight || 200) + 6];
+        stats.el.style.display === "none" ? 0 : (player.el.scrollHeight || 200) + 28];
     node._nouganPlayer = player;
 }
 
@@ -67,6 +114,7 @@ api.addEventListener("executed", ({ detail }) => {
         type: src.type || "output",
         subfolder: src.subfolder || "",
     });
+    node._nouganStats.set(info);
     node._nouganPlayer.load(api.apiURL(`/view?${params.toString()}`), { width: info.width, height: info.height });
 });
 
@@ -98,6 +146,6 @@ app.registerExtension({
             filterCodecs(this);
         });
         hook("onConfigure", function () { filterCodecs(this); });
-        hook("onRemoved", function () { this._nouganPlayer?.destroy(); });
+        hook("onRemoved", function () { this._nouganPlayer?.destroy(); this._nouganStats?.stop(); });
     },
 });
