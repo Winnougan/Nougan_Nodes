@@ -344,6 +344,9 @@ _FEATURES = [
     ("Nougan Rules Advisor", "nougan_rules_advisor", [
         ("NouganRulesAdvisor", "NouganRulesAdvisor", "Nougan Layer Rules Advisor 🧭"),
     ]),
+    # Experimental: lossless AmaFloat compression for text encoders (Compress / Save / Load CLIP).
+    # Needs the ComfyUI-AmaFloat custom node installed. Brings its own mappings.
+    ("AmaFloat CLIP", "nougan_amafloat_clip", "*"),
 ]
 
 # Frontend-only features: no Python module, no nodes, just a script in WEB_DIRECTORY that ComfyUI
@@ -366,6 +369,8 @@ _WEB_ONLY = [
     ("Group Switch", "nougan_group_switch.js"),
     # Group bypass toggles with right-click-to-hide rows and a Restore button; hidden rows persist per node.
     ("Smart Group Bypasser", "nougan_smart_group_bypasser.js"),
+    # Pick individual nodes (subgraphs included) from a type-to-filter list and bypass / enable them.
+    ("Smart Node Bypasser", "nougan_smart_node_bypasser.js"),
     # Hold C and drag node -> node to connect the best matching sockets (Shift = all, Alt = hide links);
     # hold C and drag across wires to cut them. Live preview HUD, auto-reverse, drop on a socket to
     # force it, Esc cancels. Legacy Alt/Ctrl/Shift + RMB gestures kept. Based on CRZ Node Wrangler.
