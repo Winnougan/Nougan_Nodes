@@ -11,7 +11,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const BUILD = "2026-12-25a";
+const BUILD = "2026-12-27a";
 const NODE_NAME = "NouganLoraLoader";
 const DATA = "lora_data";
 const PANEL_WIDGET = "lz_panel";
@@ -19,8 +19,6 @@ const MIN_W = 280;
 
 const HARD = 10;
 const STEP = 0.05;
-const FAV_KEY = "nougan_lora_favorites";
-const ROOT = "(root)";
 const MAX_SLOTS = 12;                  // must match nougan_lora_loader.py
 
 // node-level strength mode (same property name / values as before, so old workflows load)
@@ -71,45 +69,21 @@ const CSS = `
 .nglz-add{width:100%;height:22px;cursor:pointer;color:inherit;font:inherit;}
 .nglz-add:hover{border-color:#89b;}
 
-/* picker (body-appended so no node wrapper can clip it) */
-.nglzp{position:fixed;z-index:100000;width:430px;max-width:94vw;max-height:72vh;display:flex;flex-direction:column;
-  background:#1b1b23;color:#dfe3ea;border:1px solid #3a3a46;border-radius:10px;
-  box-shadow:0 18px 50px rgba(0,0,0,.7);font:12px/1.4 "Inter","Segoe UI",sans-serif;user-select:none;overflow:hidden;}
+/* picker: a plain filterable list (body-appended so no node wrapper can clip it).
+   Colours are neutral and forced so global theme/input styles can't tint it. */
+.nglzp{position:fixed;z-index:100000;display:flex;flex-direction:column;min-width:260px;max-width:min(560px,94vw);
+  background:#353535;color:#ddd;border:1px solid #111;border-radius:4px;box-shadow:0 6px 20px rgba(0,0,0,.6);
+  font:12px/1.4 Arial,sans-serif;user-select:none;overflow:hidden;}
 .nglzp *{box-sizing:border-box;}
-.nglzp button{font:inherit;color:inherit;}
-.nglzp-h{display:flex;align-items:center;gap:8px;padding:10px 12px 6px;}
-.nglzp-h .t{font-weight:700;letter-spacing:.1em;font-size:11px;color:#bcd;}
-.nglzp-h .c{font-size:10px;color:#9aa3b2;}
-.nglzp-h .sp{flex:1;}
-.nglzp-x{cursor:pointer;color:#6b7280;padding:0 4px;font-size:14px;}.nglzp-x:hover{color:#fff;}
-.nglzp-s{padding:0 12px 8px;}
-.nglzp-s input{width:100%;padding:7px 10px;border-radius:6px;background:#15151b;color:inherit;border:1px solid #444;
-  font:inherit;outline:none;user-select:text;}
-.nglzp-s input:focus{border-color:#89b;box-shadow:0 0 0 3px rgba(136,153,187,.18);}
-.nglzp-f{display:flex;flex-wrap:wrap;gap:5px;padding:0 12px 8px;max-height:64px;overflow:auto;}
-.nglzp-fc{cursor:pointer;font-size:10.5px;padding:2px 9px;border-radius:99px;background:#23232c;border:1px solid #3a3a46;
-  color:#9aa3b2;transition:all .12s;}
-.nglzp-fc:hover{border-color:#89b;color:#bcd;}
-.nglzp-fc.on{background:#89b;color:#fff;border-color:#89b;font-weight:700;}
-.nglzp-l{flex:1;overflow:auto;padding:2px 6px 6px;border-top:1px solid #2a2a33;}
-.nglzp-it{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;}
-.nglzp-it:hover,.nglzp-it.hi{background:rgba(136,153,187,.25);}
-.nglzp-it.in{background:rgba(136,153,187,.14);}
-.nglzp-st{width:18px;text-align:center;font-size:15px;line-height:1;cursor:pointer;color:#555;transition:transform .12s,color .12s;}
-.nglzp-st:hover{color:#bcd;transform:scale(1.2);}.nglzp-st.on{color:#bcd;}
-.nglzp-ck{flex:none;width:15px;height:15px;border-radius:4px;border:1.5px solid #4a4a56;display:grid;place-items:center;
-  font-size:10px;color:transparent;transition:all .12s;}
-.nglzp-it.in .nglzp-ck{background:#89b;border-color:#89b;color:#fff;font-weight:900;}
-.nglzp-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.nglzp-nm .dir{color:#6b7280;font-size:10.5px;}
-.nglzp-nm .fn{font-weight:600;}
-.nglzp-sep{border:none;border-top:1px solid #2a2a33;margin:5px 8px;}
-.nglzp-em{padding:18px;text-align:center;color:#6b7280;}
-.nglzp-ft{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #2a2a33;background:#15151b;}
-.nglzp-ft .h{flex:1;font-size:10px;color:#6b7280;}
-.nglzp-done{cursor:pointer;padding:5px 16px;border-radius:6px;font-weight:700;font-size:11px;letter-spacing:.08em;
-  text-transform:uppercase;color:#fff;background:#89b;border:1px solid #89b;}
-.nglzp-done:hover{background:#9ac;}
+.nglzp input.nglzp-in{display:block;width:calc(100% - 8px)!important;margin:4px!important;padding:4px 6px!important;
+  background:#222!important;color:#ddd!important;border:1px solid #666!important;border-radius:3px!important;
+  outline:none!important;box-shadow:none!important;caret-color:#ddd;font:inherit!important;user-select:text;}
+.nglzp-l{overflow:auto;max-height:min(360px,50vh);}
+.nglzp-it{padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;
+  border-top:1px solid #2b2b2b;}
+.nglzp-it.used{color:#888;}
+.nglzp-it.hi{background:#ddd;color:#111;}
+.nglzp-em{padding:8px;color:#999;}
 `;
 
 function injectCss() {
@@ -124,8 +98,6 @@ function injectCss() {
 // ── helpers ────────────────────────────────────────────────────────────────
 
 const norm = (f) => String(f ?? "").replaceAll("\\", "/");
-const folderOf = (f) => { const n = norm(f), i = n.lastIndexOf("/"); return i < 0 ? ROOT : n.slice(0, i); };
-const baseOf = (f) => { const n = norm(f); return n.slice(n.lastIndexOf("/") + 1); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmt = (v) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
 const alpha = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
@@ -136,9 +108,6 @@ function h(tag, cls, text) {
     if (text != null) e.textContent = text;
     return e;
 }
-
-const loadFav = () => { try { return new Set(JSON.parse(localStorage.getItem(FAV_KEY) || "[]")); } catch { return new Set(); } };
-const saveFav = (s) => { try { localStorage.setItem(FAV_KEY, JSON.stringify([...s])); } catch { } };
 
 // Pointer/mouse events that bubble out of the panel into the canvas layers kill focus.
 function guardPanel(el) {
@@ -398,154 +367,100 @@ class Bar {
 }
 
 
-// ── picker popup ───────────────────────────────────────────────────────────
+// ── picker: type to filter, click or Enter to pick ─────────────────────────
 
 let _pop = null;
 function closePicker() { _pop?.dispose(); _pop = null; }
 
-// replaceIdx: null = multi-add / toggle mode, number = swap that row's LoRA and close
+// replaceIdx: null = add a row, number = swap that row's LoRA
 async function openPicker(node, ev, replaceIdx = null) {
     closePicker();
     injectCss();
 
-    const files = await loras(true);
-    const favs = loadFav();
-    const folders = [...new Set(files.map(folderOf))].sort((a, b) => a === ROOT ? -1 : b === ROOT ? 1 : alpha(a, b));
-    let query = "", folder = null, hi = 0, visible = [];
+    const files = [...await loras(true)].sort((a, b) => alpha(norm(a), norm(b)));
+    closePicker();   // a second click may have opened one while the list was loading
+
+    const current = replaceIdx == null ? null : node.__stack?.[replaceIdx]?.name;
+    const used = (f) => (node.__stack || []).some(e => norm(e.name) === norm(f));
+    let visible = [], rows = [], hi = 0;
 
     const el = h("div", "nglzp");
-    el.innerHTML = `
-        <div class="nglzp-h"><span class="t">${replaceIdx == null ? "ADD LORAS" : "SWAP LORA"}</span>
-            <span class="c"></span><span class="sp"></span><span class="nglzp-x">✕</span></div>
-        <div class="nglzp-s"><input placeholder="Search ${files.length} LoRAs…" spellcheck="false"></div>
-        <div class="nglzp-f"></div>
-        <div class="nglzp-l"></div>
-        <div class="nglzp-ft"><span class="h">${replaceIdx == null ? "click to add / remove · ↑↓ Enter · Esc" : "click a LoRA to swap it in"}</span>
-            <button class="nglzp-done">Done</button></div>`;
-
-    const $ = (s) => el.querySelector(s);
-    const list = $(".nglzp-l"), input = $("input"), chips = $(".nglzp-f");
-    $(".nglzp-x").onclick = closePicker;
-    $(".nglzp-done").onclick = closePicker;
+    const input = h("input", "nglzp-in");
+    input.placeholder = "Filter list";
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    const list = h("div", "nglzp-l");
+    el.append(input, list);
     guardPanel(el);
     guardTextInput(input);
-    list.addEventListener("wheel", (e) => e.stopPropagation());
+    el.addEventListener("wheel", (e) => e.stopPropagation());
 
-    const inStack = (f) => (node.__stack || []).some(e => norm(e.name) === norm(f));
-
-    function drawChips() {
-        chips.textContent = "";
-        if (folders.length < 2) { chips.style.display = "none"; return; }
-        const mk = (label, val) => {
-            const c = h("span", "nglzp-fc" + (folder === val ? " on" : ""), label);
-            c.onclick = () => { folder = val; hi = 0; drawChips(); draw(); };
-            chips.appendChild(c);
-        };
-        mk("All", null);
-        folders.forEach(f => mk(f === ROOT ? "root" : f, f));
-    }
-
-    function toggle(f) {
+    function pick(f) {
         if (replaceIdx != null) {
             const en = node.__stack[replaceIdx];
             if (en) en.name = f;
-            node.__lzCommit();
-            closePicker();
-            return;
+        } else if (!used(f)) {   // the backend skips duplicates anyway
+            node.__stack.push(newEntry({ name: f }));
         }
-        if (inStack(f)) node.__stack = node.__stack.filter(e => norm(e.name) !== norm(f));
-        else node.__stack.push(newEntry({ name: f }));
+        closePicker();
         node.__lzCommit();
-        const top = list.scrollTop;
-        draw();
-        list.scrollTop = top;
+    }
+
+    function mark(i, scroll = true) {
+        rows[hi]?.classList.remove("hi");
+        hi = clamp(i, 0, Math.max(0, rows.length - 1));
+        rows[hi]?.classList.add("hi");
+        if (scroll) rows[hi]?.scrollIntoView({ block: "nearest" });
     }
 
     function draw() {
+        // every space-separated word must appear somewhere in the path
+        const words = norm(input.value).toLowerCase().split(/\s+/).filter(Boolean);
+        visible = files.filter(f => words.every(w => norm(f).toLowerCase().includes(w)));
         list.textContent = "";
-        const q = query.trim().toLowerCase();
-        const pool = files.filter(f => (folder == null || folderOf(f) === folder) && (!q || f.toLowerCase().includes(q)));
-        const fav = pool.filter(f => favs.has(f)).sort(alpha);
-        const rest = pool.filter(f => !favs.has(f)).sort(alpha);
-        visible = [...fav, ...rest];
-        hi = clamp(hi, 0, Math.max(0, visible.length - 1));
-        $(".c").textContent = `${(node.__stack || []).length} in stack`;
-
-        if (!visible.length) {
-            list.appendChild(h("div", "nglzp-em", files.length ? "No matches." : "No LoRAs found in models/loras."));
-            return;
-        }
-
-        const item = (f, i) => {
-            const row = h("div", "nglzp-it" + (inStack(f) ? " in" : "") + (i === hi ? " hi" : ""));
-            row.dataset.i = i;
-
-            const star = h("span", "nglzp-st" + (favs.has(f) ? " on" : ""), favs.has(f) ? "★" : "☆");
-            star.onclick = (e) => {
-                e.stopPropagation();
-                favs.has(f) ? favs.delete(f) : favs.add(f);
-                saveFav(favs);
-                const top = list.scrollTop;
-                draw();
-                list.scrollTop = top;
-            };
-            row.appendChild(star);
-
-            if (replaceIdx == null) row.appendChild(h("span", "nglzp-ck", "✓"));
-
-            const nm = h("span", "nglzp-nm");
-            nm.title = f;
-            const d = folderOf(f);
-            if (d !== ROOT) nm.appendChild(h("span", "dir", d + "/"));
-            nm.appendChild(h("span", "fn", baseOf(f)));
-            row.appendChild(nm);
-
-            row.onclick = () => toggle(f);
+        rows = visible.map((f, i) => {
+            const taken = replaceIdx == null && used(f);
+            const row = h("div", "nglzp-it" + (taken ? " used" : ""), (taken ? "✓ " : "") + norm(f));
+            row.title = norm(f);
+            row.onmousemove = () => { if (hi !== i) mark(i, false); };
+            row.onclick = () => pick(f);
+            list.appendChild(row);
             return row;
-        };
-
-        fav.forEach((f, i) => list.appendChild(item(f, i)));
-        if (fav.length && rest.length) list.appendChild(h("hr", "nglzp-sep"));
-        rest.forEach((f, i) => list.appendChild(item(f, fav.length + i)));
+        });
+        if (!rows.length) list.appendChild(h("div", "nglzp-em", files.length ? "No matches" : "No LoRAs found in models/loras"));
+        const at = !words.length && current ? visible.findIndex(f => norm(f) === norm(current)) : 0;
+        hi = 0;
+        mark(at < 0 ? 0 : at);
     }
 
-    input.addEventListener("input", () => { query = input.value; hi = 0; draw(); });
-
-    const kd = (e) => {
-        if (e.key === "Escape") { closePicker(); return; }
-        if (!el.contains(document.activeElement) && document.activeElement !== document.body) return;
-        const move = (d) => {
-            e.preventDefault();
-            hi = clamp(hi + d, 0, visible.length - 1);
-            list.querySelectorAll(".nglzp-it").forEach(r => r.classList.toggle("hi", Number(r.dataset.i) === hi));
-            list.querySelector(".nglzp-it.hi")?.scrollIntoView({ block: "nearest" });
-        };
-        if (e.key === "ArrowDown") move(1);
-        else if (e.key === "ArrowUp") move(-1);
-        else if (e.key === "Enter" && visible[hi]) { e.preventDefault(); toggle(visible[hi]); }
-    };
+    input.addEventListener("input", draw);
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") mark(hi + 1);
+        else if (e.key === "ArrowUp") mark(hi - 1);
+        else if (e.key === "Enter") { if (visible[hi]) pick(visible[hi]); }
+        else if (e.key === "Escape") closePicker();
+        else return;
+        e.preventDefault();
+    });
     const pd = (e) => { if (!el.contains(e.target)) closePicker(); };
 
-    drawChips();
-    draw();
     document.body.appendChild(el);
+    draw();
 
+    // size to the longest name once, so the box doesn't jump around while filtering
+    el.style.width = Math.ceil(el.getBoundingClientRect().width) + 16 + "px";
+    const r = el.getBoundingClientRect();
     const x = ev?.clientX ?? innerWidth / 2;
     const y = ev?.clientY ?? innerHeight / 3;
-    const r = el.getBoundingClientRect();
-    el.style.left = Math.max(8, Math.min(x - 40, innerWidth - r.width - 8)) + "px";
+    el.style.left = Math.max(8, Math.min(x - 20, innerWidth - r.width - 8)) + "px";
     el.style.top = Math.max(8, Math.min(y + 8, innerHeight - r.height - 8)) + "px";
-
-    setTimeout(() => {
-        addEventListener("pointerdown", pd, true);
-        addEventListener("keydown", kd, true);
-        input.focus();
-    }, 0);
+    mark(hi);
+    input.focus({ preventScroll: true });
+    setTimeout(() => { if (el.isConnected) addEventListener("pointerdown", pd, true); }, 0);
 
     _pop = {
         dispose() {
             removeEventListener("pointerdown", pd, true);
-            removeEventListener("keydown", kd, true);
             el.remove();
         },
     };
