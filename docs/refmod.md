@@ -1,89 +1,73 @@
 > 🌀 **Nougan Suite** · [← Back to docs](README.md)
 
-# 🧬 Nougan RefMod
+# Nougan RefMods
 
-Self-contained RefMod toolkit for **MiniMax H3**. **No other custom-node pack required.**
+Two nodes for reusable characters in ComfyUI: **RefMod Bake** turns pictures into a small reference file, and **RefMod Apply** uses it. No training.
 
-Bake a character (portraits and/or video frames, plus a voice sample) into a single reusable file, then drop that character into any H3 video workflow with one node.
+![Two nodes](images/1_two_nodes.png)
+
+> **Status:** H3 video baking is confirmed in real ComfyUI. H3 video Apply and the other models have not yet been confirmed on real weights. Please report what you find.
 
 ## Install
 
-RefMod ships as part of the Nougan suite, so there is nothing extra to install.
+1. Update [Nougan Nodes](https://github.com/Winnougan/Nougan_Nodes) in `ComfyUI/custom_nodes/`.
+2. Update ComfyUI. For MAGI-2, also install [Magi2-ComfyUI-HmAI](https://github.com/Hearmeman24/Magi2-ComfyUI-HmAI).
+3. Restart ComfyUI and hard-refresh the browser. The nodes are under **Nougan → RefMod**.
 
-1. Keep the suite folder in `ComfyUI/custom_nodes/`.
-2. Make sure these are present inside it:
-   - `nougan_refmod.py`: the three nodes
-   - `nougan_engine/`: the vendored engine (and its `LICENSE`)
-   - `web/nougan_refmod.js`: the card UI
-3. Restart ComfyUI and hard-refresh the browser (Ctrl+F5).
+**Upgrading:** the old Bake, Loader, Apply, Tail, chat-card and legacy Qwen nodes are gone. Replace them in saved workflows and add a fresh Bake node.
 
-On a good start the console shows `✔ RefMod Toolkit (3 nodes)`.
+## RefMod Bake
 
-## Nodes
+![Bake chart](images/2_bake_chart.png)
 
-Category: `Nougan/RefMod`
+1. Pick the `model` and type a `name`.
+2. Add pictures: drop them on the node, use **+ Pictures**, connect `images`, or set `folder`. Only one of these is used, in this order: socket, dropped, folder.
+3. H3 video only: drop or pick an audio file, or connect `audio`. `video_frames` also works.
+4. Leave the VAE on auto, or choose or connect one.
+5. Queue. `saved_path` shows where the file went.
 
-### Nougan RefMod Bake (Character)
-portraits (images / video_frames / folder) + audio → **ONE** file in
-`models/refmods/<subfolder>/<name>.safetensors`,
-plus a face thumbnail and an audio waveform for the UI cards. Extraction only, no training.
-
-### Nougan RefMod Apply
-**The one you want in your video workflow.**
-conditioning in → conditioning out. Character dropdown, face / voice sliders, retention.
-
-### Nougan RefMod Loader
-Same character picker, outputs `mods` (`H3_REF_MODS`) if you want to wire your own Apply.
-
-## UI
-
-- **Compact by default:** one character, face / voice sliders. `＋ character` adds up to 4 slots, `－` removes one.
-- **`⚙ advanced`** reveals:
-  - Per slot: master / copies / use
-  - **Apply:** token budget, curve (direction / shape / value) and scramble (seed / mode / keep)
-  - **Loader:** show info, token budget
-  - **Bake:** resolution, visual budget, audio type and limits, folder limits, subfolder, overwrite
-- **Cards** show the thumbnail, FACE / VOICE chips with live strengths, the waveform and the token count.
-- **Right-click** a node for the same actions.
-
-## Workflow
-
-**Bake**
-
-```
-Load Image / folder ─┐
-Load Audio ──────────┤
-VAELoader (video) ───┼─► Nougan RefMod Bake ─► models/refmods/…
-VAELoader (audio) ───┘
-```
-
-**Generate**
-
-```
-MiniMax H3 Image To Video (positive) ─► Nougan RefMod Apply ─► sampler (conditioning)
-```
-
-## Files on disk
-
-| File | What it is |
+| Setting | What it does |
 |---|---|
-| `<name>.safetensors` | The baked character (bundle format v5) |
-| `<name>.safetensors.nougan.jpg` | Face thumbnail shown on the card |
-| `<name>.safetensors.nougan.json` | Sidecar info (token counts, waveform peaks) |
+| `overwrite` | Off keeps an existing file with the same name. |
+| `subfolder` | Replaces the default folder. |
+| `image_resolution` | Size pictures are encoded at. |
+| `max_visual_tokens`, `visual_budget` | H3 video limit. `truncate` fits the pictures, `error` stops. |
+| `magi2_compress` | MAGI-2: shrink pictures for fewer tokens. |
 
-The card UI reads the library through `GET /nougan/refmods` and thumbnails through `GET /nougan/refmods/thumb`.
+H3 video also writes `<name>.nougan.jpg` and `<name>.nougan.json`. They are optional extras; share the `.safetensors`.
+
+## RefMod Apply
+
+![Apply wiring](images/3_apply_wiring.png)
+
+Press **R** after baking, then pick up to four RefMods. They must all be for the same model.
+
+| Setting | What it does |
+|---|---|
+| `strength_1` to `strength_4` | H3 video and MAGI-2: per character. Image models: 0 is off. |
+| `strength` | Image models and MAGI-2: overall strength. |
+| `h3_retention`, `h3_face`, `h3_voice` | H3 video only. |
+
+**Ideogram 4.6:** its edit mode treats the first reference as the picture being edited, so describe the new scene clearly.
+
+## Tips
+
+![Good bake](images/4_good_bake.png)
 
 ## Troubleshooting
 
-- **The nodes don't appear:** check the console for `✘ RefMod Toolkit NOT loaded` and read the error under it. The engine needs a ComfyUI build with MiniMax H3 support, and a missing module there stops only RefMod, not the rest of Nougan.
-- **Dropdown is empty:** bake a character first, or confirm your files are in `models/refmods`, then refresh the node list.
-- **Cards look unstyled or missing:** hard-refresh (Ctrl+F5) so the browser loads `nougan_refmod.js`.
-- **Audio won't bake:** connect the MiniMax **H3 audio** VAE to the audio input, not the video VAE.
+| Problem | Fix |
+|---|---|
+| RefMod missing from Apply | Press **R**. |
+| "already exists, kept as is" | Turn on `overwrite` or use a new name. |
+| "for different models" | Pick RefMods from one model. |
+| Over the token budget | Fewer pictures or lower `image_resolution`. |
+| Node doesn't appear | Check the console for an import error. |
 
-## Credits / license
+H3 RefMods and MAGI-2 RefMods use different VAEs, so bake a character once for each.
 
-The RefMod engine in `nougan_engine/` is vendored from **ComfyUI-MiniMaxH3Mod by Luisa (luisacaotica)**,
-MIT License, upstream commit `517e8c4` ([github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod](https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod)).
+## Credits
 
-Her license text is kept in `nougan_engine/LICENSE`; keep it if you redistribute.
-The bundle file format is hers (v5), so her stock loader opens files baked here.
+The H3 video engine is vendored from [ComfyUI-MiniMaxH3Mod](https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod) by Luisa (MIT). MAGI-2 support builds on the MAGI-2 RefMods pack code and Hearmeman24's MAGI-2 nodes.
+
+[Patreon](https://www.patreon.com/c/Winnougan) · [Ko-fi](https://ko-fi.com/winnougan) · [YouTube](https://www.youtube.com/@Winnougan) · [Discord](https://discord.gg/CJv5wceJaN) · [HuggingFace](https://huggingface.co/Winnougan)
