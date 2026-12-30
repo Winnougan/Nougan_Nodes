@@ -5,7 +5,7 @@ import traceback
 import importlib
 
 WEB_DIRECTORY = "./web"
-VERSION = "1.0.1"  # edit me
+VERSION = "1.0.2"  # edit me
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
@@ -180,17 +180,19 @@ _FEATURES = [
     ("Workflow PNG Baker", "nougan_workflow_png_baker", [
         ("NouganWorkflowPNGBaker", "NouganWorkflowPNGBaker", "Nougan Workflow PNG Baker 🧬"),
     ]),
-    ("Refmod Baker", "nougan_refmod_baker", [
-        ("NouganRefmodBaker", "NouganRefmodBaker", "Nougan Refmod Baker 🧬"),
-    ]),
     # Bake / Loader / Apply — vendored MiniMaxH3Mod engine (MIT, Luisa).
-    ("RefMod Toolkit", "nougan_refmod", "*"),
     # ONE Bake + ONE Apply for Qwen 2.1, Flux 3 and Fibo 2 (registry of handlers; add a model by
     # adding a Handler class). Reads the old per-model file formats unchanged. MOSS-Image, LTX-2.5
     # and Krea 2 are deliberately unsupported — RefMods don't work with them, so their files are
     # not listed. The module ALSO registers the legacy NouganQwen21RefModBake / ...Encode IDs
     # (compat shells with the original widget order) so pre-merge Qwen workflows keep loading.
-    ("RefMods (unified)", "nougan_refmods", "*"),
+    # All-in-one Bake: optional sockets + built-in pickers, no source toggles. Supports H3 Video,
+    # MAGI-2, Qwen 2.1, Fibo 2, Flux 3, MiniMax H3 Image and chat cards. Outputs saved_path + info.
+    # The only two RefMod nodes. nougan_refmod / nougan_refmods / nougan_magi2_refmod are libraries.
+    ("RefMod", "nougan_refmod_studio", [
+        ("NouganRefModStudio", "NouganRefModStudio", "Nougan RefMod Bake 🧬"),
+        ("NouganRefModApplyUniversal", "NouganRefModApplyUniversal", "Nougan RefMod Apply 🎯"),
+    ]),
     ("Album Cover Maker", "nougan_album_cover", [
         ("NouganAlbumCoverMaker", "NouganAlbumCoverMaker", "Nougan Album Cover Maker 💿"),
     ]),
@@ -344,6 +346,13 @@ _FEATURES = [
     ("Nougan Rules Advisor", "nougan_rules_advisor", [
         ("NouganRulesAdvisor", "NouganRulesAdvisor", "Nougan Layer Rules Advisor 🧭"),
     ]),
+    # MiniMax H3 clip chaining: pin the previous clip's AV latent tail (native noise masks),
+    # save each clip's latent, stitch the chain into one MP4. Chains live in output/nougan_chain/.
+    ("H3 Scene Chain", "nougan_scene_chain", [
+        ("NouganSceneChainContinue", "NouganSceneChainContinue", "Nougan Scene Chain · Continue 🔗"),
+        ("NouganSceneChainSave",     "NouganSceneChainSave",     "Nougan Scene Chain · Save 💾"),
+        ("NouganSceneChainStitch",   "NouganSceneChainStitch",   "Nougan Scene Chain · Stitch 🧵"),
+    ]),
     # Experimental: lossless AmaFloat compression for text encoders (Compress / Save / Load CLIP).
     # Needs the ComfyUI-AmaFloat custom node installed. Brings its own mappings.
     ("AmaFloat CLIP", "nougan_amafloat_clip", "*"),
@@ -353,6 +362,7 @@ _FEATURES = [
 # serves and loads on its own. Listed here so the banner confirms the file is actually present.
 #   (label, filename inside ./web, [extra files that must sit beside it, e.g. a stylesheet])
 _WEB_ONLY = [
+    ("RefMod Studio", "nougan_refmod_studio.js"),
     # Hold Z and drag across wires to bundle them into zip-tie ribbons. Based on safzan's ZipTies;
     # stands down if the original safzan.ZipTies extension is also installed.
     ("Zip Ties", "nougan_zip_ties.js"),
@@ -480,7 +490,8 @@ for _label, _file, *_extra in _WEB_ONLY:
 # A node file that exists but is NOT in _FEATURES is invisible: not loaded, not "skipped",
 # not "failed". That is exactly how the Qwen 2.1 RefMod nodes disappeared. Any leftover .py
 # that declares NODE_CLASS_MAPPINGS gets shouted about here instead.
-_HELPERS = {"nougan_preview_override"}  # vendored helpers that are imported, never listed
+_HELPERS = {"nougan_preview_override", "nougan_refmod", "nougan_refmods", "nougan_magi2_refmod",
+            "nougan_refmod_baker"}  # vendored helpers that are imported, never listed
 
 
 def _orphan_modules():
